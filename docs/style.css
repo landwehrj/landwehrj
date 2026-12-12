@@ -374,3 +374,9 @@ figcaption{font:18px/1.45 var(--serif);margin:12px 0;min-height:1.5em}
 #memorial.garden-idle.garden-guided .garden-view canvas{cursor:none}
 /* Some browsers promote the fullscreen root above an already-open dialog. */
 :root:fullscreen body:has(#memorial[open]) > :is(header,main,footer){visibility:hidden}
+
+#garden-quiet kbd{float:right;color:#f1d39b}
+#garden-quiet small{display:block;margin-top:3px}
+#memorial.garden-quiet :is(.garden-top,.garden-bottom,#garden-fps,#garden-farewell,#garden-notice){visibility:hidden;opacity:0}
+#memorial.garden-quiet .garden-view canvas{cursor:none}
+.garden-option[hidden]{display:none}

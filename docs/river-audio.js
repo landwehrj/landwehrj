@@ -3,16 +3,43 @@ function createRiverAmbience(onChange) {
   const waterVolume=.048;
   let context, recording, foot=0;
   let enabled=false;
-  let banks=[],nextMix=0;
+  let banks=[],boat,nextMix=0;
 
+  // Short, softly gated calls and wood creaks. Schedule on the audio clock
+  // so a slow frame doesn't stretch or repeat a note.
+  function call(source,time,cricket){
+    const tone=context.createOscillator(),gain=context.createGain();
+    tone.type=cricket?'sine':'triangle';
+    tone.connect(gain);gain.connect(source.output);
+    const hz=cricket?3650+Math.random()*550:145+Math.random()*55;
+    const length=cricket?.34:.58;
+    tone.frequency.setValueAtTime(hz,time);
+    tone.frequency.exponentialRampToValueAtTime(hz*(cricket?1.05:1.38),time+length*.65);
+    tone.frequency.exponentialRampToValueAtTime(hz*.96,time+length);
+    gain.gain.value=0;
+    if(cricket){
+      for(let i=0;i<4;i++){
+        const at=time+.084*i;
+        gain.gain.setValueAtTime(0,at);
+        gain.gain.linearRampToValueAtTime(.004,at+.012);
+        gain.gain.exponentialRampToValueAtTime(.00001,at+.064);
+      }
+    }else{
+      for(const [offset,level] of [[0,0],[.09,.01],[.18,.004],[.22,.012],[.41,.003],[.58,0]])
+        gain.gain.linearRampToValueAtTime(level,time+offset);
+    }
+    tone.start(time);tone.stop(time+length);
+    tone.onended=()=>{tone.disconnect();gain.disconnect()};
+  }
   function shoreSounds(){
     if(!context.createStereoPanner)return;
     const noise=context.createBuffer(1,context.sampleRate*6,context.sampleRate);
     const samples=noise.getChannelData(0);
     for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1;
-    banks=[-1,1].map(side=>{
-      const pan=context.createStereoPanner();
-      pan.connect(context.destination);
+    function emitter(offset){
+      const pan=context.createStereoPanner(),output=context.createGain();
+      output.gain.value=0;
+      output.connect(pan);pan.connect(context.destination);
       function layer(buffer,frequency,rate){
         const source=context.createBufferSource(),gain=context.createGain();
         const filter=context.createBiquadFilter();
@@ -20,29 +47,55 @@ function createRiverAmbience(onChange) {
         source.loopEnd=buffer===recording?riverSounds.waterSeconds:buffer.duration;
         filter.type='bandpass';filter.frequency.value=frequency;filter.Q.value=.65;
         gain.gain.value=0;
-        source.connect(filter);filter.connect(gain);gain.connect(pan);
-        source.start(0,side<0?0:2.7);
+        source.connect(filter);filter.connect(gain);gain.connect(output);
+        source.start(0,offset%source.loopEnd);
         return gain.gain;
       }
-      return {side,pan:pan.pan,waves:layer(recording,780,1+side*.028),
-        wind:layer(noise,230,1+side*.08),leaves:layer(noise,3600,1-side*.12)};
+      return {output,pan:pan.pan,layer,nextCall:context.currentTime+3+offset};
+    }
+    banks=[-1,1].map(side=>{
+      const bank=emitter(side<0?0:2.7);
+      return {...bank,side,waves:bank.layer(recording,780,1+side*.028),
+        wind:bank.layer(noise,230,1+side*.08),leaves:bank.layer(noise,3600,1-side*.12)};
     });
+    boat=emitter(1.1);
+    boat.waves=boat.layer(recording,530,.93);
   }
-  function listen(eye,yaw,indoors){
-    if(!enabled || !recording || context.currentTime<nextMix)return;
+  function listen(eye,yaw,indoors,berth,sceneTime){
+    if(!enabled || !boat || context.currentTime<nextMix)return;
     const time=context.currentTime;
     nextMix=time+.08;
+    const shelter=indoors?.42:1;
+    function locate(source,x,z,range){
+      const dx=x-eye.x,dz=z-eye.z;
+      const distance=Math.hypot(dx,eye.y+.43,dz);
+      const right=dx*Math.cos(yaw)-dz*Math.sin(yaw);
+      const near=1/(1+(distance/range)**2);
+      source.pan.setTargetAtTime(.94*right/Math.max(2,distance),time,.11);
+      source.output.gain.setTargetAtTime(shelter*near,time,.18);
+      return near;
+    }
     for(const bank of banks){
-      const dx=riverShore.bankX(eye.z,bank.side)-eye.x;
-      const distance=Math.hypot(dx,eye.y);
-      const near=1/(1+(distance/10)**2);
-      const breeze=time*.51+bank.side*1.6+eye.z*.047;
-      const gust=.51+.27*Math.sin(breeze)+.18*Math.sin(breeze*3.7);
-      const shelter=indoors?.45:1;
-      bank.pan.setTargetAtTime(.91*Math.cos(yaw)*dx/Math.max(2,distance),time,.11);
-      bank.waves.setTargetAtTime(.071*near*shelter,time,.27);
-      bank.wind.setTargetAtTime(.019*gust*shelter*(.47+near),time,.4);
-      bank.leaves.setTargetAtTime(.012*near*gust**2*shelter,time,.16);
+      // Follow the bend of the bank so it also shifts front to back on turns.
+      const x=riverShore.bankX(eye.z,bank.side);
+      const slope=(riverShore.bankX(eye.z+2,bank.side)-riverShore.bankX(eye.z-2,bank.side))/4;
+      const z=eye.z+Math.max(-6,Math.min(6,(eye.x-x)*slope/(1+slope*slope)));
+      const bankX=riverShore.bankX(z,bank.side);
+      const near=locate(bank,bankX,z,14);
+      const gust=.29+.71*riverShore.gust(bankX,z,sceneTime);
+      bank.waves.setTargetAtTime(.068+.024*gust,time,.27);
+      bank.wind.setTargetAtTime(.013+.047*gust,time,.36);
+      bank.leaves.setTargetAtTime((.008+.033*near)*gust,time,.14);
+      if(time>bank.nextCall){
+        call(bank,time,true);
+        bank.nextCall=time+7+Math.random()*13;
+      }
+    }
+    const close=locate(boat,berth.x,berth.z,4.1);
+    boat.waves.setTargetAtTime(.12+.055*Math.sin(sceneTime*1.37),time,.22);
+    if(time>boat.nextCall && close>.22){
+      call(boat,time,false);
+      boat.nextCall=time+9+Math.random()*12;
     }
   }
 
@@ -124,7 +177,8 @@ function createRiverAmbience(onChange) {
   return {start,step,lantern,listen,get playing(){return enabled && context?.state==='running' && Boolean(recording)},
     pause(){
       enabled=false;
-      for(const bank of banks)for(const gain of [bank.leaves,bank.wind,bank.waves]){
+      if(boat)for(const source of [...banks,boat]){
+        const gain=source.output.gain;
         gain.cancelScheduledValues(context.currentTime);
         gain.value=0;
       }

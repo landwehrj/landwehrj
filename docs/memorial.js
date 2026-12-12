@@ -85,11 +85,11 @@ const memorialPhotoMemories = new Map(
     // Keep the photo edition independent of WebGL, the desk model and river audio.
     // Fetch in parallel, executing in dependency order after the DOM is ready.
     for (const src of [
-      'vendor/three.min.js', 'coat.js', 'desk.js', 'river-walk.js?v=forward-tour',
-      'river-shore.js?v=bank-outcrops', 'river-portrait.js?v=refined-finale',
-      'river-sounds.js?v=soaked', 'river-audio.js?v=nightfall',
+      'vendor/three.min.js', 'coat.js', 'desk.js?v=river-evening', 'river-walk.js?v=forward-tour',
+      'river-shore.js?v=river-evening', 'river-portrait.js?v=refined-finale',
+      'river-sounds.js?v=soaked', 'river-audio.js?v=river-evening',
       'river-gi.js?v=bridge-joins', 'river-shadows.js?v=raster-shadow-full',
-      'river-display.js?v=taskbar-bounds', 'river-wildlife.js', 'garden.js?v=hdr-lights'
+      'river-display.js?v=taskbar-bounds', 'river-wildlife.js', 'river-details.js', 'river-ao.js', 'garden.js?v=river-evening'
     ]) {
       const script = document.createElement('script');
       script.async = false;

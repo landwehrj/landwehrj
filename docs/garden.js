@@ -33,6 +33,7 @@
   const settingsToggle = settings.querySelector('#garden-settings-toggle');
   const settingsPanel = settings.querySelector('#garden-settings-panel');
   const flyButton = settings.querySelector('#garden-fly');
+  const aoControl = settings.querySelector('#garden-ao');
   const giButton = document.querySelector('#garden-gi');
   const shadowControl = document.querySelector('#garden-shadows');
   const wideShadows = document.querySelector('#garden-wide-shadows');
@@ -229,6 +230,18 @@
     if(open){held.clear();fastWalk=false;resetStick()}
     else wideShadows.open=false;
   }
+  const quietButton=dialog.querySelector('#garden-quiet');
+  const quiet=()=>dialog.classList.contains('garden-quiet');
+  function setQuiet(active){
+    if(active && (opening || !fallback.hidden || !standButton.hidden))return;
+    setSettingsOpen(false);
+    dialog.classList.toggle('garden-quiet',active);
+    if(dialog.open){
+      view.focus({preventScroll:true});
+      display.wake();
+    }
+  }
+  quietButton.addEventListener('click',()=>setQuiet(true));
   settingsToggle.addEventListener('click',()=>setSettingsOpen(settingsPanel.hidden));
   flyButton.addEventListener('click',()=>{
     if(garden?.setFlight(!flying)){
@@ -399,7 +412,7 @@
   const ambience=createRiverAmbience(()=>{
     ambienceButton.textContent=ambience.playing?'Ambience on':'Ambience off';
     ambienceButton.setAttribute('aria-pressed',String(ambience.playing));
-    ambienceButton.setAttribute('aria-label',ambience.playing?'Mute river and footsteps':'Play river and footsteps');
+    ambienceButton.setAttribute('aria-label',ambience.playing?'Mute river, forest and footsteps':'Play river, forest and footsteps');
   });
   function startAmbience(){
     if(!wantAmbience || !dialog.open || document.hidden)return;
@@ -564,14 +577,14 @@
         vec3 sky=skyAtmosphere(normalize(world-cameraPosition),clouds);
         return mix(shaded,sky,haze);
       }`;
-    const meteor={value:-1};
+    const meteor={value:-1},meteorHeading={value:new T.Vector2(0,1)};
     // Apply gain at the light sources so the mirror sees the same radiance.
     // Standard output and PNG captures always use unit gain.
     const hdrLights={value:1};
     const sky=new T.Mesh(new T.SphereGeometry(1,64,24),new T.ShaderMaterial({
       side:T.BackSide,depthTest:false,depthWrite:false,toneMapped:false,
       extensions:{derivatives:true},
-      uniforms:{...horizonColors,moonDirection,meteor,hdrLights},
+      uniforms:{...horizonColors,moonDirection,meteor,meteorHeading,hdrLights},
       vertexShader:`varying vec3 place;
         void main(){
           place=position;
@@ -579,7 +592,7 @@
           gl_Position.z=gl_Position.w;
         }`,
       fragmentShader:`${horizonShader}
-        uniform vec3 moonDirection;uniform float meteor,hdrLights;varying vec3 place;
+        uniform vec3 moonDirection;uniform float meteor,hdrLights;uniform vec2 meteorHeading;varying vec3 place;
         void main(){
           vec3 d=normalize(place);
           float cloudBand;
@@ -589,12 +602,15 @@
           float star=skyHash(floor(q));
           float starlight=step(.964,star)*exp(-102.*dot(f,f))*smoothstep(.12,.47,d.y);
           c+=vec3(.18,.25,.37)*starlight*(1.-cloudBand);
-          if(meteor>=0. && meteor<1. && d.z<-.65){
-            vec2 path=vec2(.41,-.138);
-            vec2 toStar=d.xy/(-d.z)-(vec2(-.36,.539)+path*meteor);
+          float forward=dot(d.xz,vec2(-meteorHeading.x,-meteorHeading.y));
+          if(meteor>=0. && meteor<1. && forward>.55){
+            vec2 path=vec2(.44,-.106);
+            vec2 skyPoint=vec2(dot(d.xz,vec2(meteorHeading.y,-meteorHeading.x)),d.y)/forward;
+            vec2 toStar=skyPoint-(vec2(-.31,.552)+path*meteor);
             vec2 axis=normalize(path);
             float tail=dot(toStar,axis),side=abs(dot(toStar,vec2(axis.y,-axis.x)));
-            float streak=exp(-side*770.-abs(tail)*(tail<0.?17.:460.));
+            float streak=exp(-side*620.-abs(tail)*(tail<0.?20.:460.))
+                        +.27*exp(-length(toStar)*103.);
             c+=vec3(.69,.79,1.)*streak*sin(meteor*3.14159)*(1.-.48*cloudBand)*sqrt(hdrLights);
           }
           if(dot(d,moonDirection)>.990){
@@ -693,6 +709,7 @@
         gl_Position=projectionMatrix*viewMatrix*p;}`,
       fragmentShader:`${samplePortrait}
         ${riverShore.waterShader}
+        ${riverShore.windShader}
         ${riverShore.mistShader}
         ${horizonFog}
         uniform mat4 poolProjection;
@@ -739,6 +756,7 @@
           float grazing=1.-clamp(view.y,0.,1.);
           vec2 breeze=(p+time*vec2(.022,-.016))/29.;
           float wind=smoothstep(.28,.72,.74*lakeNoise(breeze)+.26*lakeNoise(breeze*1.83+5.));
+          wind=mix(wind,1.,.45*riverGust(p,time));
           float bend=lakeNoise(p*.29)*2.8;
           vec2 broad=vec2(.23,.973),medium=vec2(-.38,.925),crossing=vec2(.35,.937);
           vec2 fine=vec2(.67,.742),capillary=vec2(.12,.993);
@@ -823,10 +841,12 @@
           float roughness=mix(.031,.057,wind);
           float slopeSq=(1.-noH*noH)/(noH*noH);
           float moonGlint=exp(-slopeSq/(roughness*roughness));
-          vec3 skyGlints=vec3(.35,.54,.83)*moonGlint*.52*(1.-.86*still)*hdrLights;
+          // Broader silver path broken by the tiny ripples between sharp glints.
+          float silver=exp(-slopeSq/.025)*(.08+.17*shimmerMask);
+          vec3 skyGlints=vec3(.58,.74,.98)*(moonGlint*.98+silver)*(1.-.92*still)*hdrLights;
           vec3 silt=vec3(.0072,.0065,.0038);
           vec3 deepWater=mix(silt,navy,smoothstep(.016,.30,waterDepth));
-          vec3 river=mix(deepWater,lights+skyGlints,fresnel);
+          vec3 river=mix(deepWater,lights,fresnel)+skyGlints*(fresnel+.106);
           float meniscus=smoothstep(.012,.046,waterDepth)*(1.-smoothstep(.054,.135,waterDepth));
           river*=1.-.13*meniscus*(1.-still);
           vec2 berthDistance=fromBoat*vec2(.22,.15);
@@ -1693,6 +1713,7 @@
       paintedStone:photoMaterials.paintedStone,forestFloor:photoMaterials.forestFloor,moonDirection,
       nightTime,stock:photoMaterials.stockLandscape,compact:touchInput.matches
     });
+    quietButton.hidden=false;
     flyButton.hidden=false;
     const bankShade=new T.LatheGeometry(shadeProfile.getPoints(16),20);
     const bankHoop=new T.TorusGeometry(.158,.012,5,14).rotateX(Math.PI/2);
@@ -1756,6 +1777,7 @@
       cloudPositions.push(riverCenter(z)+(rand()-.5)*(12+h*.82),h,z);
       cloudData.push(.13+.27*rand(),rand()*fullTurn,rand());
     }
+    addRemembranceLights(cloudPositions,cloudData,ex,ez);
     const cloudGeo=new T.BufferGeometry();
     cloudGeo.setAttribute('position',new T.Float32BufferAttribute(cloudPositions,3));
     cloudGeo.setAttribute('lanternData',new T.Float32BufferAttribute(cloudData,3));
@@ -1775,10 +1797,15 @@
         float forest=${cloudHasShoreProfile?'1.-smoothstep(1.3,5.6,shoreDistance(p.xz))':'1.'};
         p.y=6.2+12.*forest+rise+.25*sin(time*.31+lanternData.y);
         visibility=smoothstep(0.,1.1,rise)*(1.-smoothstep(37.,40.,rise))*.72;
+        if(lanternData.z<0.){
+          float drift=mod(position.y-3.+time*.27,12.);
+          p=position+vec3(.35*sin(time*.27+lanternData.y),drift-position.y+3.,0.);
+          visibility=smoothstep(0.,1.,drift)*(1.-smoothstep(10.,12.,drift));
+        }
         vec4 mv=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;
         gl_PointSize=clamp(lanternData.x*viewportHeight*projectionMatrix[1][1]/max(1.,-mv.z),1.7,22.);
         visibility*=1.-.82*smoothstep(17.,116.,-mv.z);
-        tint=lanternData.z;}`,
+        tint=lanternData.z<0.?1.:lanternData.z;}`,
       fragmentShader:`varying float tint,visibility;uniform float hdrLights;void main(){
         vec2 p=gl_PointCoord*2.-1.;float d=length(p*vec2(1.33,1.));
         float core=1.-smoothstep(.30,.53,d);
@@ -2965,6 +2992,23 @@
       scene.add(reflected(new T.Mesh(geo,material)));
     }
     deck(end[0],end[1],landingWidth,landingDepth,.34);
+    addRiverTracks(T,painted,batch,poolGeo);
+    if(typeof emptyDeskChair!=='undefined' && emptyDeskChair){
+      const chair=emptyDeskChair;
+      chair.scale.setScalar(.45);
+      chair.rotation.y=-2.10;
+      chair.position.set(ex+1.82,-.019,ez-.69);
+      chair.traverse(obj=>{
+        if(!obj.isMesh)return;
+        reflected(obj);
+        // Keep the cream pillow and sage cushion in the same fabric as the photographs.
+        const tint=obj.material.color;
+        obj.material=tint.r>.68?cotton:tint.g>tint.r?sage:tint.r>.08?terry:railFoot;
+      });
+      scene.add(chair);
+      blockWalking(chair.position.x,chair.position.z,1.10,1.06);
+      batch(poolGeo,contact,chair.position.x,.006,chair.position.z,1.55,1,1.55);
+    }
     // Leave the center of the landing clear for the approach and the reflection.
     const benchX=ex-1.83,benchZ=ez-.82;
     blockWalking(benchX,benchZ,1.76,.62);
@@ -3418,6 +3462,12 @@
       nightTime.value=reduced.matches && !benchmark?0:time;
       wildlife.update(time,camera.position,reduced.matches);
       const t=nightTime.value;
+      // Reserve the sky above the portrait for a single, timed farewell.
+      const finale=elapsed>=0 && elapsed<27;
+      const cycle=Math.floor(t/89);
+      const heading=finale?0:cycle*2.4+1.1;
+      meteorHeading.value.set(Math.sin(heading),Math.cos(heading));
+      meteor.value=reduced.matches?-1:finale?(elapsed-12.9)/1.8:(t%89-51)/1.25;
       const breeze=shore.lanternDrift;
       bankLanterns.forEach(({x,y,z,size,phase,speed},i)=>{
         const rise=t*speed+phase,sway=t*speed*.72+phase*1.7;
@@ -3436,7 +3486,8 @@
       lanterns.forEach(({x,y,z,size,phase,glow,fixture,mountHeight,cordIndex,movingPath,flight},i)=>{
         const lift=Math.sin(t*.36+phase), drift=Math.sin(t*.21+phase*1.2);
         if(mountHeight){
-          support.position.set(x+.057*drift,y+.024*lift,z+.034*Math.cos(t*.24+phase));
+          const gust=riverShore.gust(x,z,t);
+          support.position.set(x+.048*drift+.026*gust,y+.024*lift,z+.028*Math.cos(t*.24+phase)+.012*gust);
         }else{
           support.position.copy(flight.center);
           if(movingPath){
@@ -3518,7 +3569,6 @@
     const starts=lights.map(()=>({x:rand()*9-4.5,y:rand()*1.2,z:rand()*3-1.5}));
     let coloredHalos=false;
     function showFinale(t,dt=0){
-      meteor.value=reduced.matches?-1:(t-13.1)/1.6;
       if(releaseAge!==null && releaseAge<releaseDuration+tributeEnd){
         releaseAge+=dt;
         if(reduced.matches)releaseAge=Math.max(releaseAge,releaseDuration);
@@ -3626,7 +3676,16 @@
                         +texture2D(image,screenUV-axis*3.230769).rgb);
           gl_FragColor=vec4(glow,1.);
         }`);
+    const supportsAO=renderer.capabilities.isWebGL2 && (!samples ||
+      gl.getInternalformatParameter(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,gl.SAMPLES)?.includes(samples));
+    const ao=createRiverAO(T,film,screenMaterial,aoControl,supportsAO);
+    aoControl.addEventListener('change',()=>{
+      ao.configure();
+      saveGraphics(graphicsSettings());
+      resetFPS();
+    });
     const combine=screenMaterial({
+      ...ao.uniforms,
       image:{value:film.texture},bloom:{value:glowWide.texture},
       exposure:{value:1},extended:{value:false},
       pixel:prefilter.uniforms.pixel,edgeBlend:{value:samples ? .74 : 1}
@@ -3659,8 +3718,10 @@
           vec3 filtered=sampled<low || sampled>high?inner:outer;
           return mix(center,filtered,edgeBlend);
         }
+        ${ao.shader}
         void main(){
           vec3 frame=antiAliasedScene(screenUV)*exposure;
+          frame*=mix(contactLight(screenUV),1.,smoothstep(.28,.85,max(frame.r,max(frame.g,frame.b))));
           vec3 glow=texture2D(bloom,screenUV).rgb*exposure;
           vec3 color;
           if(extended){
@@ -3850,6 +3911,7 @@
       lightHeight.value=film.height;
       renderer.setRenderTarget(film);
       renderer.render(scene,camera);
+      ao.render(camera,drawPass);
       drawPass(prefilter,glowNear);
       soften.uniforms.image.value=glowNear.texture;
       soften.uniforms.axis.value.set(1.64/glowNear.width,0);
@@ -4109,7 +4171,7 @@
     }
     function graphicsSettings(){
       return {shadows:shadowValues?.riverShadowMode.value ?? 0,moving:movingEnabled,
-        frameCap:frameCaps[capControl.valueAsNumber],
+        ao:aoControl.checked,frameCap:frameCaps[capControl.valueAsNumber],
         exposure:exposureControl.valueAsNumber,renderScale:scaleControl.valueAsNumber,
         gi:Boolean(giUniforms?.riverGIEnabled.value),viewDistance:camera.far,
         grassDensity:grassControl.valueAsNumber*grassDensityScale,grassDensityScale};
@@ -4148,6 +4210,8 @@
       resetFPS();
     });
     async function applyStartupGraphics(settings,signal){
+      aoControl.checked=Boolean(supportsAO && (settings.ao ?? !touchInput.matches));
+      ao.configure?.();
       setFrameCap(settings.frameCap);
       exposureControl.value=Number.isFinite(settings.exposure)?settings.exposure:0;
       scaleControl.value=Number.isFinite(settings.renderScale)?settings.renderScale:100;
@@ -4260,6 +4324,10 @@
 
       const baseline=await testViewDistance(signal);
       signal.throwIfAborted();
+      if(!stored && aoControl.checked && !smooth(baseline)){
+        aoControl.checked=false;
+        ao.configure();
+      }
       if(retestViewDistance){
         const url=new URL(location.href);
         url.searchParams.delete('retest');
@@ -4684,7 +4752,7 @@
       if(!flying && !guideLookTime)updateLocation(p);
       const reading=guideRunning && guideLookTime>.15;
       if(dialog.classList.contains('garden-reading')!==reading)dialog.classList.toggle('garden-reading',reading);
-      ambience.listen(p,yaw,!flying && Boolean(riverWalk.roomAt(p.x,p.z)));
+      ambience.listen(p,yaw,!flying && Boolean(riverWalk.roomAt(p.x,p.z)),boatBerth,time);
       updateDockActions();
       camera.rotation.set(pitch,yaw,0,'YXZ');updateLanterns(time);updateRowboat(nightTime.value);
       draw();
@@ -4712,6 +4780,7 @@
     sitButton.addEventListener('click',sit);
     standButton.addEventListener('click',stand);
     canvas.addEventListener('pointerdown',e=>{
+      if(quiet() && (arrival || guidePoints.length)){setQuiet(false);return}
       if(seat){stand();return}
       if(arrival || drag || e.button!==0)return;
       if(guidePoints.length)stopGuide();
@@ -4740,6 +4809,11 @@
     });
     canvas.addEventListener('pointerup',e=>{
       if(!drag || e.pointerId!==drag.id)return;
+      if(!drag.moved && quiet()){
+        cancelLook();
+        setQuiet(false);
+        return;
+      }
       if(!drag.moved){
         let index=photoAt(e.clientX,e.clientY);
         if(elapsed>0 && Math.hypot(camera.position.x-ex,camera.position.z-ez)<4 &&
@@ -4843,6 +4917,8 @@
       stage?'The 3D walk stopped while '+stage+'.':'The 3D walk stopped rendering.';
     opening?.abort();
     garden?.stand();
+    if(quiet())setQuiet(false);
+    quietButton.hidden=aoControl.parentElement.hidden=true;
     sitButton.hidden=true;
     dialog.classList.remove('garden-guided','garden-paused','garden-reading');
     captureButton.hidden=capControl.parentElement.hidden=exposureControl.parentElement.hidden=scaleControl.parentElement.hidden=true;
@@ -4991,7 +5067,8 @@
   });
   dialog.addEventListener('cancel',e=>{
     e.preventDefault();
-    if(!standButton.hidden)garden.stand();
+    if(quiet())setQuiet(false);
+    else if(!standButton.hidden)garden.stand();
     else if(!settingsPanel.hidden){
       setSettingsOpen(false);
       settingsToggle.focus({preventScroll:true});
@@ -5000,6 +5077,7 @@
   dialog.addEventListener('close',()=>{
     if(dialog.open)return;
     garden?.remember();
+    if(quiet())setQuiet(false);
     opening?.abort();opening=null;
     garden?.stand();
     showPartingLines(false);
@@ -5043,6 +5121,7 @@
               KeyQ:'left',KeyE:'right'};
   dialog.addEventListener('keydown',e=>{
     if(!opening && !viewer.open && !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat){
+      if(e.code==='KeyH' && !quietButton.hidden){e.preventDefault();setQuiet(!quiet());return}
       if(e.code==='KeyF'){e.preventDefault();display.toggleFullscreen();return}
       if(e.code==='KeyP' && !captureButton.hidden){e.preventDefault();captureButton.click();return}
     }

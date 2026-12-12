@@ -64,6 +64,15 @@ const riverShore = (() => {
     }
     return [west,east];
   }
+  // A slow pressure front crossing the river, shared with the sound mix and lamps.
+  function gust(x,z,time){
+    return Math.max(0,Math.sin(.14*x+.065*z-.83*time))**4;
+  }
+  const windShader=`
+    float riverGust(vec2 p,float t){
+      float wave=max(0.,sin(dot(p,vec2(.14,.065))-.83*t));
+      return wave*wave*wave*wave;
+    }`;
   const parallaxShader=`
     vec3 riverReliefRay(vec3 toEye,vec3 normal,float range){
       float distanceToEye=length(toEye);
@@ -616,7 +625,7 @@ const riverShore = (() => {
         }
         if(wind){
           shader.uniforms.bankWindTime=nightTime;
-          shader.vertexShader='uniform float bankWindTime;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+          shader.vertexShader=windShader+'uniform float bankWindTime;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
             #include <begin_vertex>
             mat4 plantFrame=modelMatrix;
             #ifdef USE_INSTANCING
@@ -629,6 +638,7 @@ const riverShore = (() => {
             vec2 anchor=plantFrame[3].xz;
             float gust=sin(dot(anchor,vec2(.146,.097))-bankWindTime*.96)
               +.33*sin(dot(anchor,vec2(-.08,.24))+bankWindTime*1.68);
+            gust=.78*gust+.65*riverGust(anchor,bankWindTime);
             float bend=clamp(position.y,0.,1.);
             float amplitude=${wind==='grass'?'.25':'.035'}*length(plantFrame[1].xyz);
             vec3 windOffset=vec3(.91,0.,.42)*amplitude*bend*bend*gust;
@@ -1534,5 +1544,5 @@ const riverShore = (() => {
     return {updateDetail,setGrassDensity};
   }
 
-  return {center,bankX,channelBounds,clearDecks,clearLanternFlight,waterShader,wetBandShader,mistShader,parallaxShader,create,landscape};
+  return {gust,windShader,center,bankX,channelBounds,clearDecks,clearLanternFlight,waterShader,wetBandShader,mistShader,parallaxShader,create,landscape};
 })();
