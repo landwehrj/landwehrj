@@ -86,7 +86,7 @@ const memorialPhotoMemories = new Map(
     // Fetch in parallel, executing in dependency order after the DOM is ready.
     for (const src of [
       'vendor/three.min.js', 'coat.js', 'desk.js?v=river-evening', 'river-walk.js?v=forward-tour',
-      'river-shore.js?v=lake-glints', 'river-portrait.js?v=refined-finale',
+      'river-shore.js?v=forest-floor', 'river-portrait.js?v=refined-finale',
       'river-sounds.js?v=soaked', 'river-audio.js?v=river-evening',
       'river-gi.js?v=bridge-joins', 'river-shadows.js?v=raster-shadow-full',
       'river-display.js?v=taskbar-bounds', 'river-wildlife.js?v=lake-glints', 'river-details.js', 'river-ao.js',

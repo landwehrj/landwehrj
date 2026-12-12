@@ -333,11 +333,14 @@ const riverShore = (() => {
     return {ground,terrain,lanterns,lanternDrift,profile,lighting:bankLighting(T,lanterns,lanternDrift,waterLevel)};
   }
 
-  function plantBuilder(T){
-    const positions=[],tints=[];
+  function plantBuilder(T,mapped=false){
+    const positions=[],tints=[],uvs=[];
     return {
       face(a,b,c,base,tip=base,end=base){
-        positions.push(...a,...b,...c);
+        for(const p of [a,b,c]){
+          positions.push(p[0],p[1],p[2]);
+          if(mapped)uvs.push(p[3],p[4]);
+        }
         for(const shade of [base,tip,end]){
           if(Array.isArray(shade))tints.push(...shade);
           else tints.push(shade*.92,shade,shade*.93);
@@ -347,10 +350,48 @@ const riverShore = (() => {
         const mesh=new T.BufferGeometry();
         mesh.setAttribute('position',new T.Float32BufferAttribute(positions,3));
         mesh.setAttribute('color',new T.Float32BufferAttribute(tints,3));
+        if(mapped)mesh.setAttribute('uv',new T.Float32BufferAttribute(uvs,2));
         mesh.computeVertexNormals();
         return mesh;
       }
     };
+  }
+
+  // Sweep irregular rings along a bent centreline, with bark grain along the limb.
+  function deadwood(T,batch,path,radii,shade){
+    const log=radii[0]>.10,sides=log?16:7;
+    const axis=new T.Vector3().subVectors(path[path.length-1],path[0]).normalize();
+    const across=new T.Vector3(axis.z,0,-axis.x).normalize();
+    const up=new T.Vector3().crossVectors(axis,across);
+    let previous,v=0;
+    for(let j=0;j<path.length;j++){
+      if(j)v+=path[j].distanceTo(path[j-1])*.32;
+      const end=j===0 || j===path.length-1;
+      const ring=[];
+      for(let k=0;k<=sides;k++){
+        const angle=k*Math.PI*2/sides;
+        const roughness=Math.sin((k%sides)*13.7+j);
+        const r=radii[j]*(1+.09*roughness);
+        const p=path[j].clone().addScaledVector(across,r*Math.cos(angle))
+          .addScaledVector(up,r*Math.sin(angle));
+        if(log && end)p.addScaledVector(axis,roughness*.059);
+        ring.push([p.x,p.y,p.z,k/sides,v]);
+      }
+      for(let k=0;k<sides;k++){
+        const next=k+1;
+        if(previous){
+          const value=shade*(.98+.13*Math.cos(k*9.2));
+          const moss=log?T.MathUtils.smoothstep(ring[k][1]-path[j].y+.042*Math.sin(k+j*2),.02,.14):0;
+          const bark=[value*(.94-.17*moss),value*(.93+.21*moss),value*(.88-.18*moss)];
+          batch.face(previous[k],previous[next],ring[k],bark);
+          batch.face(ring[k],previous[next],ring[next],bark);
+        }
+        if(end){
+          batch.face(ring[k],ring[next],[...path[j].toArray(),.5,v+.08],shade,shade,shade*1.72);
+        }
+      }
+      previous=ring;
+    }
   }
 
   function grassTexture(painted,random){
@@ -371,7 +412,7 @@ const riverShore = (() => {
           const hue=82+random()*30;
           const light=(i<18?33:45)+random()*17;
           const grain=ctx.createLinearGradient(rootX,rootY,tipX,tipY);
-          grain.addColorStop(0,`hsl(${hue-13},27%,19%)`);
+          grain.addColorStop(0,`hsl(${hue-18},29%,30%)`);
           grain.addColorStop(.36,`hsl(${hue},35%,${light}%)`);
           grain.addColorStop(.79,`hsl(${hue+4},40%,${light+8}%)`);
           grain.addColorStop(1,`hsl(${hue-8},34%,${light+13}%)`);
@@ -434,7 +475,7 @@ const riverShore = (() => {
         const center=[dx*(along+halfWidth*.22),y,dz*(along+halfWidth*.22)];
         const left=[dx*along-dz*halfWidth,y,dz*along+dx*halfWidth];
         const right=[dx*along+dz*halfWidth,y,dz*along-dx*halfWidth];
-        return {center,left,right,shade:shade*(.40+.53*t)};
+        return {center,left,right,shade:shade*(.65+.32*t)};
       });
       for(let i=1;i<sections.length;i++){
         const a=sections[i-1],b=sections[i];
@@ -471,6 +512,38 @@ const riverShore = (() => {
       plant.face(root,left,tip,petal);plant.face(root,tip,right,petal);
       plant.face(point(0,0,height+.026),point(.033,-Math.PI/5,height+.033),
         point(.033,Math.PI/5,height+.033),heart);
+    }
+    return plant.geometry();
+  }
+
+  function woodlandFern(T){
+    const plant=plantBuilder(T);
+    for(let i=0;i<7;i++){
+      const angle=i*2.4,dx=Math.cos(angle),dz=Math.sin(angle);
+      const length=.34+.18*Math.cos(i*1.7)**2;
+      const height=.21+.19*Math.sin(i*1.4)**2;
+      const point=(t,w,rise=0)=>{
+        const r=length*t*(.45+.55*t);
+        return [r*dx-w*dz,height*Math.sin(t*2.43)+rise,r*dz+w*dx];
+      };
+      for(let j=0;j<12;j++){
+        const t=j/12,next=(j+1)/12,shade=.42+.46*t;
+        const a=point(t,-.003),b=point(t,.003),c=point(next,-.003),d=point(next,.003);
+        plant.face(a,b,c,shade);
+        plant.face(b,d,c,shade);
+        if(j<2)continue;
+        const span=.079*Math.sin(t*Math.PI)**.84;
+        for(const sign of [-1,1]){
+          const start=t+sign*.009,reach=sign*span*(1+.11*Math.sin(j+i*sign));
+          const tip=point(start+.089,reach,-.006);
+          const fold=point(start+.026,reach*.59,.011);
+          const stem=point(start+.038,0);
+          const edge=point(start+.072,reach*.53,.008);
+          plant.face(point(start,0),fold,stem,shade*.81,shade,shade);
+          plant.face(fold,edge,stem,shade,shade*.92,shade);
+          plant.face(fold,tip,edge,shade,shade*1.1,shade*.92);
+        }
+      }
     }
     return plant.geometry();
   }
@@ -556,7 +629,7 @@ const riverShore = (() => {
     const lightMapOffset=(halfWidth*2).toFixed(1);
     const lightMapLength=(lastZ-firstZ).toFixed(1);
     const contactCanvas=document.createElement('canvas');
-    contactCanvas.width=512;contactCanvas.height=2048;
+    contactCanvas.width=compact?512:1024;contactCanvas.height=compact?2048:4096;
     const contact=contactCanvas.getContext('2d');
     contact.scale(contactCanvas.width/(halfWidth*2),contactCanvas.height/(lastZ-firstZ));
     contact.translate(halfWidth,-firstZ);
@@ -692,7 +765,7 @@ const riverShore = (() => {
           irradiance+=mix(vec3(.028,.039,.065),vec3(.143,.195,.307),skyView)*openRiver;
           irradiance+=vec3(.044,.052,.066)*(1.-skyView)*smoothstep(-.9,.43,bankNormal.z);
           ${coverRange?`
-          float bladeExposure=smoothstep(.10,.82,shoreLocalY);
+          float bladeExposure=smoothstep(.04,.73,shoreLocalY);
           irradiance+=vec3(.18,.25,.36)*bladeExposure;`:''}
           ${rock || ground || coverRange?`
           float rimFacing=max(0.,dot(bankNormal,shoreMoon));
@@ -738,6 +811,10 @@ const riverShore = (() => {
             ${twoSided?`
             float scatter=1.-abs(dot(geometry.normal,directLight.direction));
             irradiance+=vec3(.63,.25,.077)*scatter*scatter*bankLight;`:''}
+            ${rim || wind==='grass'?`
+            float transmission=max(0.,-dot(geometry.normal,directLight.direction));
+            irradiance+=vec3(2.15,1.18,.39)*transmission*bankLight*
+              ${rim?'canopyLight':'mix(.32,1.,smoothstep(.02,.48,shoreLocalY))'};`:''}
           }
           ${rim?`
           float edge=pow(1.-max(0.,dot(geometry.normal,geometry.viewDir)),2.);
@@ -748,13 +825,15 @@ const riverShore = (() => {
                             1.-(riverSurface.z-(${firstZ.toFixed(1)}))/${lightMapLength});
           float contactShade=texture2D(groundContacts,contactUV).a;
           ${!ground?`contactShade*=1.-smoothstep(${rock?'-.36,.24':rootedTree?'0.,.09':'.02,.48'},shoreLocalY);`:''}
+          ${wind==='grass'?'contactShade*=.48;':''}
           irradiance*=1.-.81*contactShade;
           reflectedLight.directDiffuse*=1.-${ground?'.49':'.23'}*contactShade;
           reflectedLight.directSpecular*=1.-${ground?'(.48+.38*wet)':'.28'}*contactShade;`:''}
         `);
         if(ground || rock)shader.fragmentShader=wetBandShader+shader.fragmentShader.replace('#include <color_fragment>',`
           #include <color_fragment>
-          vec2 terrainUV=riverSurface.xz+riverSurface.y*vec2(.38,.56);
+          // Keep the soil grain from collapsing into streaks on steep west-facing slopes.
+          vec2 terrainUV=${ground?'riverSurface.xz*vec2(1.17,1.)':'riverSurface.xz+riverSurface.y*vec2(.38,.56)'};
           ${pigment?`
           vec3 reliefNormal=normalize(vNormal);
           vec3 shoreRay=riverReliefRay(vViewPosition,reliefNormal,${compact?'15.':'24.'});
@@ -774,13 +853,13 @@ const riverShore = (() => {
           brush=riverReliefSample(shorePaint,stoneUV,shoreOffset*stoneScale,weights,brush,.22);
           `:`
           vec2 dirtUV=terrainUV*.62;
-          const float dirtMipBias=.9;
+          const float dirtMipBias=.35;
           vec3 brush=texture2D(shorePaint,dirtUV,dirtMipBias).rgb;
           float dirtHeight=dot(texture2D(shorePaint,dirtUV,2.2).rgb,heightWeights);
           float recess=1.-smoothstep(.09,.24,dirtHeight);
           shoreOffset*=.010*recess*smoothstep(-.06,.20,riverSurface.y-(${litHeight}));
           `}
-          vec2 terrainShift=shoreOffset.xz+shoreOffset.y*vec2(.38,.56);
+          vec2 terrainShift=${ground?'shoreOffset.xz*vec2(1.17,1.)':'shoreOffset.xz+shoreOffset.y*vec2(.38,.56)'};
           ${ground?'brush=riverReliefSample(shorePaint,dirtUV,terrainShift*.62,brush,dirtMipBias);':''}
           terrainUV+=terrainShift;
           float paintGrain=dot(brush,heightWeights);
@@ -809,9 +888,10 @@ const riverShore = (() => {
           diffuseColor.rgb*=clamp(.57+(brush-.13)*2.65,.52,1.64);`}`:''}
           ${ground?`
           float litter=texture2D(shoreGrain,terrainUV*.283+vec2(.33,.76)).b;
-          float carpet=smoothstep(.38,.72,mineral+(grain.r-.5)*.26)*(1.-wet*.75);
+          float carpet=smoothstep(.49,.71,.62*mineral+.38*litter+.39*(grain.r-.5)+.18*(microRelief-.5))*(1.-wet*.85);
           diffuseColor.rgb*=mix(vec3(.85,1.01,.74),vec3(1.43,1.11,.82),smoothstep(.24,.73,litter));
-          diffuseColor.rgb*=mix(vec3(1.),vec3(.65,1.12,.60),carpet*.57);`:''}
+          diffuseColor.rgb*=mix(vec3(1.),vec3(.74,1.13,.72),carpet);
+          diffuseColor.rgb*=mix(.82,1.19,smoothstep(.19,.72,microRelief));`:''}
         `).replace('#include <roughnessmap_fragment>',`
           #include <roughnessmap_fragment>
           roughnessFactor=clamp(roughnessFactor+.30*(grain.g-.5)+${ground?'.045':'.10'}*(microRelief-.5)
@@ -821,7 +901,7 @@ const riverShore = (() => {
           #include <normal_fragment_maps>
           vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
           vec3 tx=cross(dy,normal),ty=cross(normal,dx);
-          float det=dot(dx,tx),height=${ground?'.007*grain.r+.011*mineral+.022*dirtHeight+.0015*microRelief':
+          float det=dot(dx,tx),height=${ground?'.008*grain.r+.011*mineral+.022*dirtHeight+.003*microRelief+.006*carpet':
             ` .012*grain.r+.019*mineral+.038*${pigment?'stoneRelief':'paintGrain'}+.007*microRelief`};
           vec3 slope=sign(det)*(tx*dFdx(height)+ty*dFdy(height));
           slope*=min(1.,${ground?'.31':'.56'}*abs(det)/max(length(slope),1e-7));
@@ -840,8 +920,8 @@ const riverShore = (() => {
         `);
         if(coverRange)shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`
           #include <emissivemap_fragment>
-          float rootLight=mix(.34,1.,smoothstep(.018,.29,shoreLocalY));
-          diffuseColor.rgb*=rootLight;
+          float rootLight=mix(.69,1.,smoothstep(.018,.31,shoreLocalY));
+          diffuseColor.rgb=mix(vec3(.15,.14,.066),diffuseColor.rgb,rootLight);
           totalEmissiveRadiance*=rootLight;
         `);
       };
@@ -961,8 +1041,12 @@ const riverShore = (() => {
     const leafFinish={vertexColors:true,twoSided:true,wind:'grass',understory:true};
     const grass=surface('#89966b',leafFinish);
     const sedge=surface('#73875e',leafFinish);
-    const litterMaterial=surface('#685744',{vertexColors:true,twoSided:true});
+    const litterMaterial=surface('#796851',{vertexColors:true,twoSided:true});
+    const woodMaterial=surface('#ffffff',{vertexColors:true,twoSided:true,
+      finish:{map:stock?.bark.Bark003.map ?? null,normalMap:stock?.bark.Bark003.normalMap ?? null}});
     const lowLeaves=groundLeaves(T);
+    const fern=woodlandFern(T);
+    const fernMaterial=surface('#87a65b',leafFinish);
     const lowLeafMaterial=surface('#677950',leafFinish);
     const flowersMaterial=surface('#ffffff',{vertexColors:true,twoSided:true,wind:'grass'});
     let coverSeed=58147;
@@ -1005,6 +1089,26 @@ const riverShore = (() => {
     }
     const lanternRows=new Map();
     for(const lamp of shore.lanterns)indexBounds(lanternRows,lamp.bounds);
+    // Soft shadows for the persistent shoreline plants. Use the lamp's resting
+    // position so these share the contact map without another shadow pass.
+    function plantShadow(x,y,z,width,height,flower){
+      let nearest,range=2.65;
+      for(const lamp of shore.lanterns){
+        if(Math.abs(lamp.z-z)>range)continue;
+        const distance=Math.hypot(x-lamp.x,z-lamp.z);
+        if(distance<range){nearest=lamp;range=distance}
+      }
+      if(!nearest || range<.06)return;
+      const rise=nearest.y+.32*nearest.size-y;
+      if(rise<.15)return;
+      const reach=Math.min(.92,range*height*.78/Math.max(.4,rise-height*.58));
+      const dx=(x-nearest.x)/range,dz=(z-nearest.z)/range;
+      const strength=(1-range/2.65)*.65;
+      const radius=reach*.55+.07;
+      darkenGround(x+dx*reach*.45,z+dz*reach*.45,radius,strength,
+        (flower?.072:width*.28+.06)/radius,-Math.atan2(dz,dx));
+      if(flower)darkenGround(x+dx*reach,z+dz*reach,width*.21,strength*.84);
+    }
     function place(geometry,x,y,z,width,height,depth,spin,tilt,submit){
       if(!geometry.boundingBox)geometry.computeBoundingBox();
       placement.position.set(x,y,z);
@@ -1037,10 +1141,25 @@ const riverShore = (() => {
     function placeCover(side,geometry,material,x,y,z,width,height,depth,spin){
       return place(geometry,x,y,z,width,height,depth,spin,0,(matrix,extent)=>{
         queueShore(side,z,geometry,[[geometry,material]],matrix,extent);
+        if(material===flowersMaterial || geometry===rushes || geometry===reeds){
+          plantShadow(x,y,z,width,height,material===flowersMaterial);
+        }
       });
     }
     for(const side of [-1,1]){
-      const litter=plantBuilder(T);
+      // Independent stream for the forest floor so the gallery, trees, flowers
+      // and lantern motion keep their original seeded layout.
+      let detailSeed=24768+side;
+      function detailRandom(){
+        detailSeed=(Math.imul(detailSeed,1664525)+1013904223)>>>0;
+        return detailSeed/4294967296;
+      }
+      const debris=new Map(),wood=new Map(),trees=[];
+      function litterAt(z,batches=debris){
+        const key=Math.floor(z/36);
+        if(!batches.has(key))batches.set(key,plantBuilder(T,batches===wood));
+        return batches.get(key);
+      }
       const rockFootprints=[],boulderEdges=[];
       const rockRows=new Map(),grassClearance=.09;
       const footprint=new T.Box3(),rockVertex=new T.Vector3();
@@ -1078,8 +1197,9 @@ const riverShore = (() => {
           }
           const span=footprint.max.y-footprint.min.y;
           // A pointed underside can penetrate the hill while the rim hangs free.
-          const base=Math.max(footprint.min.y+.36*span,y);
-          const sink=Math.max(0,Math.min(base-ground+drop,span*.55));
+          const small=width<.62 && ground>waterLevel+.06;
+          const base=Math.max(footprint.min.y+(small?.48:.36)*span,y);
+          const sink=Math.max(0,Math.min(base-ground+drop,span*(small?.68:.55)));
           m[13]-=sink;
           footprint.min.y-=sink;
           footprint.max.y-=sink;
@@ -1092,6 +1212,11 @@ const riverShore = (() => {
             footprint.copy(geometry.boundingBox).applyMatrix4(matrix);
           }
           // Shade the exposed lip along with the existing central contact shadow.
+          if(small){
+            const {min,max}=footprint;
+            darkenGround((min.x+max.x)/2,(min.z+max.z)/2,(max.x-min.x)*.66+.045,.94,
+              (max.z-min.z+.06)/(max.x-min.x+.06));
+          }
           darkenGround(lowX,lowZ,width*.49+.09,.90*Math.min(1,drop/(width*.16)),depth/width,spin);
           queueShore(side,z,geometry,[[geometry,material]],matrix,footprint);
         });
@@ -1111,27 +1236,38 @@ const riverShore = (() => {
         return [x+dx*reach,z+dz*reach];
       }
       rockClearance.set(side,clearRock);
-      function dropLitter(x,z,needles=false){
+      function dropLitter(x,z,needles=false,rand=needles?floorRandom:random){
         if(!clearDecks(x,z,.69))return;
-        const rand=needles?floorRandom:random;
+        const litter=litterAt(z);
         for(let i=0;i<(needles?17:9);i++){
           const px=x+(rand()-.5)*.65,pz=z+(rand()-.5)*.65;
           if(floorHeight(px,pz)<waterLevel+.13)continue;
           if(needles && !clearRock(px,pz,.025))continue;
           const spin=rand()*Math.PI*2,dx=Math.cos(spin),dz=Math.sin(spin);
-          const length=.048+.115*rand(),width=length*(needles?.052:i%3===0?.065:.28);
+          const needle=needles || i%3===0;
+          const length=.043+.075*rand(),width=length*(needle?.031:.21);
           const point=(along,across,lift)=>{
             const atX=px+dx*along-dz*across,atZ=pz+dz*along+dx*across;
             return [atX,floorHeight(atX,atZ)+lift,atZ];
           };
-          const lift=needles?.47:1;
-          const tip=point(length*.57,0,.010*lift),base=point(-length*.43,0,.007*lift);
-          const left=point(0,-width,.009*lift),right=point(0,width,.011*lift),vein=point(-length*.05,0,.018*lift);
-          const shade=(needles?.41:.54)+rand()*.46;
-          litter.face(base,left,vein,shade*.71,shade,shade*.8);
-          litter.face(vein,left,tip,shade*.8,shade,shade*.92);
-          litter.face(base,vein,right,shade*.64,shade*.78,shade*.92);
-          litter.face(vein,tip,right,shade*.78,shade*.91,shade);
+          const shade=.58+rand()*.64;
+          const tip=point(length*.57,width*.24,needle?.005:.012),base=point(-length*.43,0,.005);
+          if(needle){
+            const left=point(0,-width,.006),right=point(0,width,.006);
+            litter.face(base,left,right,shade);
+            litter.face(right,left,tip,shade);
+            continue;
+          }
+          // A curled, asymmetric outline follows the slope instead of a peaked diamond.
+          const vein=point(-length*.04,0,.009);
+          const tint=i%2?[1.06*shade,.92*shade,.62*shade]:[.85*shade,1.10*shade,.68*shade];
+          for(const sign of [-1,1]){
+            const shoulder=point(-length*.20,width*sign,.008);
+            const edge=point(length*.20,width*sign*.82,.010+sign*.003);
+            litter.face(base,shoulder,vein,shade*.82,tint,shade);
+            litter.face(shoulder,edge,vein,tint,tint,shade);
+            litter.face(edge,tip,vein,tint,shade*.91,shade);
+          }
         }
       }
       function plantLowLeaves(x,z,size,angle){
@@ -1139,6 +1275,14 @@ const riverShore = (() => {
         if(y<waterLevel+.075 || !clearRock(x,z,.04))return;
         if(placeCover(side,lowLeaves,lowLeafMaterial,x,y,z,size,size*.65,size,angle)){
           darkenGround(x,z,size*.24+.06,.40,.79,angle);
+        }
+      }
+      function plantFern(x,z,size,spin){
+        const y=floorHeight(x,z);
+        if(y<waterLevel+.13 || !clearRock(x,z,.14))return;
+        if(placeCover(side,fern,fernMaterial,x,y-.03,z,size,size,size,spin)){
+          darkenGround(x,z,size*.36,.48);
+          plantShadow(x,y,z,size*.62,size*.4,false);
         }
       }
       if(pines.length)for(let z=firstZ+3;z<lastZ-3;z+=5+random()*9){
@@ -1155,6 +1299,7 @@ const riverShore = (() => {
           const variety=pines[(Math.floor((pos-firstZ)/6)+i)%pines.length];
           if(!placePlant(variety,side,x,base,pos,height,spin,tilt))continue;
           darkenGround(x,pos,trunkRadius*.90+.15,.86);
+          if(offset<10 && pos>-218 && pos<36)trees.push({x,z:pos,height,spin,tilt,base});
         }
       }
       const patches=[];
@@ -1380,7 +1525,118 @@ const riverShore = (() => {
           if(plantMeadow(pos,offset,meadowGrass[i%meadowGrass.length],meadowMaterial,width,height,coverRandom))planted++;
         }
       }
-      scene.add(reflected(new T.Mesh(litter.geometry(),litterMaterial)));
+      // The broad grass noise leaves some very bare slopes. Fill only small
+      // pockets there, with shorter grass tied to the existing density slider.
+      function scatterFloor(x,z){
+        if(floorHeight(x,z)<waterLevel+.18 || !clearRock(x,z,.04))return;
+        dropLitter(x,z,true,detailRandom);
+        if(detailRandom()<.40)dropLitter(x,z,false,detailRandom);
+        for(let j=0;j<12;j++){
+          const pos=z+(detailRandom()-.5)*1.14;
+          const offset=(x-bankX(pos,side))*side+(detailRandom()-.5)*1.24;
+          if(offset<.52)continue;
+          plantMeadow(pos,offset,meadowGrass[j%4],meadowMaterial,
+            .34+.34*detailRandom(),.14+.16*detailRandom(),detailRandom);
+        }
+        if(detailRandom()<.44)plantLowLeaves(x,z,.50+.43*detailRandom(),detailRandom()*6.28);
+        for(let j=0;j<3;j++){
+          const px=x+(detailRandom()-.5)*.72,pz=z+(detailRandom()-.5)*.72;
+          const size=.056+.107*detailRandom(),y=floorHeight(px,pz);
+          if(y>waterLevel+.12 && clearRock(px,pz,size*.57)){
+            placeRock(pebble,stones[1],px,y,pz,size,size*.72,size*.85,detailRandom()*6.28);
+          }
+        }
+      }
+      for(let z=-218;z<36;z+=.48+detailRandom()*.86){
+        const offset=.76+detailRandom()**1.5*5.9;
+        if(grassPatch(T,z,offset,side)<.55)scatterFloor(bankX(z,side)+side*offset,z);
+      }
+      for(const lamp of shore.lanterns){
+        if(lamp.z<-218 || lamp.z>36 || (lamp.x-center(lamp.z))*side<=0)continue;
+        scatterFloor(lamp.x+side*.20,lamp.z+(detailRandom()-.5)*1.4);
+      }
+      for(const {x,z,height,spin,tilt,base} of trees){
+        const batch=litterAt(z,wood);
+        const trunk=h=>new T.Vector3(x-h*Math.cos(spin)*Math.tan(tilt),base+h,z+h*Math.sin(spin)*Math.tan(tilt));
+        const thickness=.010*height;
+        for(let k=0;k<4;k++){
+          const angle=spin+k*1.57+detailRandom()*.71;
+          const reach=height*(.076+.079*detailRandom());
+          const root=(t,bend,lift)=>{
+            const px=x+reach*t*Math.cos(angle+bend),pz=z+reach*t*Math.sin(angle+bend);
+            return new T.Vector3(px,floorHeight(px,pz)+lift,pz);
+          };
+          const elbow=root(.35,0,.006),toe=root(.72,.25,-.01),end=root(1,.11,-.052);
+          if(!clearRock(elbow.x,elbow.z) || !clearRock(toe.x,toe.z))continue;
+          deadwood(T,batch,[trunk(.13+thickness*1.35),root(.19,-.07,.035),elbow,toe,end],
+            [thickness,thickness*.92,thickness*.73,thickness*.42,.009],.78);
+          darkenGround(elbow.x,elbow.z,reach*.62,.67,.42,-angle);
+          if(k===0)dropLitter(toe.x,toe.z,true,detailRandom);
+        }
+        if(detailRandom()<.65){
+          const start=trunk(.54+detailRandom()*height*.18);
+          const outward=new T.Vector3(Math.cos(spin),-.29,Math.sin(spin)).multiplyScalar(.38+.07*height);
+          const fork=start.clone().addScaledVector(outward,.53);
+          const end=start.clone().add(outward);
+          fork.y+=.085;
+          deadwood(T,batch,[start,fork,end],[.035,.022,.012],.74);
+          deadwood(T,batch,[fork,fork.clone().add(new T.Vector3(-outward.z*.32,.12,outward.x*.32))],[.017,.006],.75);
+        }
+        scatterFloor(x-side*.61,z+.29);
+      }
+      // Only put fallen trunks on shelves where both ends and the middle can
+      // rest on the ground. Keep the lantern paths and standing trunks clear.
+      for(let z=-214;z<34;z+=9+detailRandom()*10){
+        const radius=.104+detailRandom()*.074;
+        const length=1.52+detailRandom()*1.1;
+        for(let attempt=0;attempt<6;attempt++){
+          const x=bankX(z,side)+side*(3.7+detailRandom()*3.1);
+          const dx=(detailRandom()-.5)*1.35;
+          const path=[];
+          for(let j=0;j<=6;j++){
+            const px=x+dx*j/6,pz=z+length*j/6;
+            if(!clearRock(px,pz,.24) || !clearDecks(px,pz,.34) ||
+              trees.some(tree=>Math.hypot(tree.x-px,tree.z-pz)<.44) ||
+              nearbyBounds(lanternRows,pz-.24,pz+.24,b=>px>b.min.x-.24 && px<b.max.x+.24))break;
+            path.push(new T.Vector3(px,floorHeight(px,pz)+radius*.52,pz));
+          }
+          if(path.length<7 || path.some((p,i)=>Math.abs(p.y-T.MathUtils.lerp(path[0].y,path[6].y,i/6))>radius*.49))continue;
+          const mid=path[3],batch=litterAt(z,wood);
+          deadwood(T,batch,path,[1,.94,.96,.88,.91,.84,.75].map(f=>f*radius),.91);
+          for(const j of [1,4,5]){
+            const spur=new T.Vector3(-side*Math.cos(z+j)*.34,.12+.19*Math.sin(z*j)**2,.17);
+            deadwood(T,batch,[path[j],path[j].clone().add(spur)],[.053,.014],.86);
+          }
+          for(const p of path)darkenGround(p.x,p.z,radius*2.6,.84);
+          dropLitter(mid.x-side*.29,mid.z,true,detailRandom);
+          plantFern(mid.x-side*.32,mid.z+.31,.86,z);
+          plantFern(path[0].x+side*.18,z-.17,.68,z+1);
+          break;
+        }
+      }
+      // Layer the bare gaps below the canopy, leaving the flower heads and
+      // lantern flights clear. Reuse the small shrub and grass batches.
+      for(let z=-218;z<36;z+=2.7+detailRandom()*3.8){
+        const x=bankX(z,side)+side*(4.7+detailRandom()*6.5);
+        const count=compact?2:4;
+        for(let j=0;j<count;j++){
+          const px=x+(detailRandom()-.5)*3.2,pz=z+(detailRandom()-.5)*4.4;
+          if(!clearRock(px,pz,.24))continue;
+          const size=(j===0?.98:.44)+detailRandom()*.62;
+          if(placeShrub(1,side,px,floorHeight(px,pz)-.06,pz,size,size,detailRandom()*6.28)){
+            darkenGround(px,pz,size*.53,.50);
+          }
+        }
+        plantFern(x-side*1.27,z,.91+detailRandom()*.35,z);
+      }
+      for(const lamp of shore.lanterns){
+        if(lamp.z<-218 || lamp.z>36 || (lamp.x-center(lamp.z))*side<=0)continue;
+        const x=lamp.x+side*(detailRandom()-.5)*.96,z=lamp.z+(detailRandom()<.5?-1:1)*(.66+.52*detailRandom());
+        plantFern(x,z,.76+detailRandom()*.36,z);
+        plantFern(x-side*.21,z+.43,.51+detailRandom()*.19,z+.7);
+      }
+      for(const litter of debris.values())scene.add(reflected(new T.Mesh(litter.geometry(),litterMaterial)));
+      for(const batch of wood.values())scene.add(reflected(new T.Mesh(batch.geometry(),woodMaterial)));
     }
     if(pines.length)for(const side of [-1,1]){
       // Stagger the upper groves to leave gaps and give the forest a deeper silhouette.
