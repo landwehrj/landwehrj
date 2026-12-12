@@ -491,20 +491,31 @@ const riverShore = (() => {
     return plant.geometry();
   }
 
-  function shoreRock(T,variant,detail=variant===1?3:2,fractured=false){
+  function shoreRock(T,variant,detail=variant===1?3:2,shape='stone'){
+    const fractured=shape==='shelf';
     const rock=new T.IcosahedronGeometry(.5,detail);
     const vertices=rock.attributes.position;
     const tonedNormals=new Map(),vertexKeys=[];
     for(let i=0;i<vertices.count;i++){
       const x=vertices.getX(i),y=vertices.getY(i),z=vertices.getZ(i);
-      const seam=y+.24*x-(variant===2?.23:.10)*z;
+      vertexKeys.push([x,y,z].map(value=>Math.round(value*10000)).join(','));
       const weathering=.105*Math.sin(x*13.8+z*8.9+variant)+.061*Math.cos(z*15.1-y*9.7-variant);
+      if(shape==='outcrop'){
+        // Clip radially against four planes so the crown stays continuous
+        // where a steep bank intersects it.
+        const sx=x+y*.10,sz=z-x*.12;
+        const scale=1/Math.max(1/(1+.60*weathering),
+          (sx+.21*y-.11*z)/.36,(-sz+.32*x+.21*y)/.39,
+          (y-.17*x+.09*z)/.35,(y+.45*x-.3*z)/.47);
+        vertices.setXYZ(i,sx*scale,y*scale-.24*(x*x+z*z)*Math.max(0,y),sz*scale);
+        continue;
+      }
+      const seam=y+.24*x-(variant===2?.23:.10)*z;
       const shelf=variant===1?.026:.054;
       const band=shelf*Math.tanh(19*(seam+.15))-shelf*.82*Math.tanh(22*(seam-.10));
       const fracture=(variant===1?.048:.066)*Math.tanh((x-.29*z+.23*y-.03)*14)*Math.sin(z*6.2+variant);
       const width=1+weathering+band*2.4+fracture;
       const crown=variant===1?.43:.27;
-      vertexKeys.push([x,y,z].map(value=>Math.round(value*10000)).join(','));
       const cleft=.054*Math.exp(-35*Math.abs(x+.3*z-.08*variant))*T.MathUtils.smoothstep(y,.05,.38);
       const side=x*width+y*.13;
       const top=Math.min(crown+.076*Math.sin(z*5+x*3),y*.94+band)-cleft;
@@ -921,7 +932,8 @@ const riverShore = (() => {
     const shrubs=stock?.presets.bushes.map(preset=>stockPlant(preset,compact?9:17,true)).filter(Boolean) ?? [];
     const shoreChunks=new Map(),detailGroups=[],grassBatches=[];
     const stoneShapes=stock?.presets.rocks.map(readGeometry) ?? Array.from({length:3},(_,i)=>shoreRock(T,i));
-    const fracturedStones=[shoreRock(T,1,4,true),shoreRock(T,2,3,true)];
+    const fracturedStones=[shoreRock(T,1,4,'shelf'),shoreRock(T,2,3,'shelf')];
+    const outcrops=[shoreRock(T,1,4,'outcrop'),shoreRock(T,2,3,'outcrop')];
     const pebble=shoreRock(T,2,1);
     const stones=['#72736a','#777a75','#797267'].map(tint=>surface(tint,{rock:true}));
     let meadowSeed=74213;
@@ -1033,9 +1045,39 @@ const riverShore = (() => {
           if(nearbyBounds(rockRows,footprint.min.z,footprint.max.z,rock=>
             footprint.min.x<rock.max.x+gap && footprint.max.x+gap>rock.min.x &&
             footprint.min.z<rock.max.z+gap && footprint.max.z+gap>rock.min.z))return false;
+          // Keep the original shoreline scatter and clearance for the surrounding plants.
           const localBounds=footprint.clone();
           rockFootprints.push(localBounds);
           indexBounds(rockRows,localBounds,grassClearance);
+
+          // The imported stones and fractured meshes have different origins.
+          // Seat the lower third, then bury more where the bank falls away.
+          const ground=floorHeight(x,z),m=matrix.elements;
+          let drop=0,lowX=x,lowZ=z;
+          for(let i=0;i<8;i++){
+            const angle=i*Math.PI/4;
+            const dx=.32*Math.cos(angle),dz=.32*Math.sin(angle);
+            const px=x+m[0]*dx+m[8]*dz,pz=z+m[2]*dx+m[10]*dz;
+            const fall=ground-floorHeight(px,pz);
+            if(fall>drop){drop=fall;lowX=px;lowZ=pz}
+          }
+          const span=footprint.max.y-footprint.min.y;
+          // A pointed underside can penetrate the hill while the rim hangs free.
+          const base=Math.max(footprint.min.y+.36*span,y);
+          const sink=Math.max(0,Math.min(base-ground+drop,span*.55));
+          m[13]-=sink;
+          footprint.min.y-=sink;
+          footprint.max.y-=sink;
+          // The deep groove in a shelf starts at about .16 in local space.
+          // Keep its placement but use an unbroken top if soil reaches the groove.
+          const shelf=fracturedStones.indexOf(geometry);
+          if(shelf!==-1 && ground-m[13]>.16*height){
+            geometry=outcrops[shelf];
+            if(!geometry.boundingBox)geometry.computeBoundingBox();
+            footprint.copy(geometry.boundingBox).applyMatrix4(matrix);
+          }
+          // Shade the exposed lip along with the existing central contact shadow.
+          darkenGround(lowX,lowZ,width*.49+.09,.90*Math.min(1,drop/(width*.16)),depth/width,spin);
           queueShore(side,z,geometry,[[geometry,material]],matrix,footprint);
         });
       }
