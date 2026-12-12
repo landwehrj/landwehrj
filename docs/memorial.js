@@ -89,7 +89,8 @@ const memorialPhotoMemories = new Map(
       'river-shore.js?v=river-evening', 'river-portrait.js?v=refined-finale',
       'river-sounds.js?v=soaked', 'river-audio.js?v=river-evening',
       'river-gi.js?v=bridge-joins', 'river-shadows.js?v=raster-shadow-full',
-      'river-display.js?v=taskbar-bounds', 'river-wildlife.js', 'river-details.js', 'river-ao.js', 'garden.js?v=river-evening'
+      'river-display.js?v=taskbar-bounds', 'river-wildlife.js', 'river-details.js', 'river-ao.js',
+      'river-sky.js?v=soft-clouds', 'garden.js?v=moonlit-banks'
     ]) {
       const script = document.createElement('script');
       script.async = false;

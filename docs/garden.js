@@ -34,6 +34,7 @@
   const settingsPanel = settings.querySelector('#garden-settings-panel');
   const flyButton = settings.querySelector('#garden-fly');
   const aoControl = settings.querySelector('#garden-ao');
+  const cloudsControl = settings.querySelector('#garden-clouds');
   const giButton = document.querySelector('#garden-gi');
   const shadowControl = document.querySelector('#garden-shadows');
   const wideShadows = document.querySelector('#garden-wide-shadows');
@@ -546,97 +547,23 @@
       draw(canvas.getContext('2d'),size);
       const tex=new T.CanvasTexture(canvas);tex.encoding=T.sRGBEncoding;return tex;
     }
-    const horizonColors={deep:{value:color('#030817')},blue:{value:color('#173970')},mist:{value:color('#284353')}};
-    const horizonShader=`uniform vec3 deep,blue,mist;
-      float skyHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-      float skyNoise(vec2 p){
-        vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-        return mix(mix(skyHash(i),skyHash(i+vec2(1.,0.)),f.x),mix(skyHash(i+vec2(0.,1.)),skyHash(i+1.),f.x),f.y);
-      }
-      float skyOpening(vec3 direction){
-        return .24+.76*pow(max(0.,dot(direction,normalize(vec3(-.64,.24,-1.)))),5.);
-      }
-      vec3 skyAtmosphere(vec3 direction,out float cloudBand){
-        float h=max(direction.y,0.);
-        float opening=skyOpening(direction);
-        vec3 color=mix(deep,blue,opening*exp(-3.25*h));
-        color=mix(color,mist,(1.-smoothstep(-.025,.14,h))*.65);
-        vec2 p=direction.xz/(.52+h)*vec2(8.,19.);
-        float cloud=.63*skyNoise(p)+.24*skyNoise(p*2.05)+.13*skyNoise(p*4.1);
-        cloudBand=smoothstep(.46,.79,cloud)*smoothstep(.03,.21,h)*(1.-smoothstep(.47,.80,h));
-        return color+cloudBand*vec3(.012,.019,.031)*opening;
-      }`;
-    const horizonUniforms={...horizonColors,horizonDistance};
-    const horizonFog=`${horizonShader}
+    const horizonColors={deep:{value:color('#04081b')},blue:{value:color('#16336b')},mist:{value:color('#284353')}};
+    const horizonUniforms={...horizonColors,skyMoon:moonDirection,horizonDistance};
+    const horizonFog=`${riverSky.atmosphere}
       uniform float horizonDistance;
       vec3 fadeToHorizon(vec3 shaded,vec3 world){
         float viewDepth=-(viewMatrix*vec4(world,1.)).z;
         float haze=smoothstep(horizonDistance*.66,horizonDistance*.98,viewDepth);
         if(haze<=0.)return shaded;
-        float clouds;
-        vec3 sky=skyAtmosphere(normalize(world-cameraPosition),clouds);
-        return mix(shaded,sky,haze);
+        return mix(shaded,skyAtmosphere(normalize(world-cameraPosition)),haze);
       }`;
     const meteor={value:-1},meteorHeading={value:new T.Vector2(0,1)};
     // Apply gain at the light sources so the mirror sees the same radiance.
     // Standard output and PNG captures always use unit gain.
     const hdrLights={value:1};
-    const sky=new T.Mesh(new T.SphereGeometry(1,64,24),new T.ShaderMaterial({
-      side:T.BackSide,depthTest:false,depthWrite:false,toneMapped:false,
-      extensions:{derivatives:true},
-      uniforms:{...horizonColors,moonDirection,meteor,meteorHeading,hdrLights},
-      vertexShader:`varying vec3 place;
-        void main(){
-          place=position;
-          gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
-          gl_Position.z=gl_Position.w;
-        }`,
-      fragmentShader:`${horizonShader}
-        uniform vec3 moonDirection;uniform float meteor,hdrLights;uniform vec2 meteorHeading;varying vec3 place;
-        void main(){
-          vec3 d=normalize(place);
-          float cloudBand;
-          vec3 c=skyAtmosphere(d,cloudBand);
-          vec2 q=vec2(atan(d.z,d.x),d.y)*vec2(69.,94.);
-          vec2 f=fract(q)-.5;
-          float star=skyHash(floor(q));
-          float starlight=step(.964,star)*exp(-102.*dot(f,f))*smoothstep(.12,.47,d.y);
-          c+=vec3(.18,.25,.37)*starlight*(1.-cloudBand);
-          float forward=dot(d.xz,vec2(-meteorHeading.x,-meteorHeading.y));
-          if(meteor>=0. && meteor<1. && forward>.55){
-            vec2 path=vec2(.44,-.106);
-            vec2 skyPoint=vec2(dot(d.xz,vec2(meteorHeading.y,-meteorHeading.x)),d.y)/forward;
-            vec2 toStar=skyPoint-(vec2(-.31,.552)+path*meteor);
-            vec2 axis=normalize(path);
-            float tail=dot(toStar,axis),side=abs(dot(toStar,vec2(axis.y,-axis.x)));
-            float streak=exp(-side*620.-abs(tail)*(tail<0.?20.:460.))
-                        +.27*exp(-length(toStar)*103.);
-            c+=vec3(.69,.79,1.)*streak*sin(meteor*3.14159)*(1.-.48*cloudBand)*sqrt(hdrLights);
-          }
-          if(dot(d,moonDirection)>.990){
-            vec3 across=normalize(cross(vec3(0.,1.,0.),moonDirection));
-            vec3 up=cross(moonDirection,across);
-            vec2 lunar=vec2(dot(d,across),dot(d,up))/.0145;
-            float radius=length(lunar);
-            float rim=max(.016,fwidth(radius)*.7);
-            float disc=1.-smoothstep(1.-rim,1.+rim,radius);
-            float halo=exp(-.64*pow(max(0.,radius-1.),2.));
-            c+=vec3(.026,.036,.052)*halo+vec3(.004,.007,.013)*exp(-.062*radius*radius);
-            if(disc>0.){
-              vec2 west=lunar+vec2(.29,-.24),east=lunar-vec2(.37,.22);
-              float seas=.78*exp(-5.8*dot(west,west))+.62*exp(-8.2*dot(east,east));
-              float rock=.18*skyNoise(lunar*5.+7.)+.08*skyNoise(lunar*17.-5.);
-              float face=.79+rock-seas*.24+.09*sqrt(max(0.,1.-radius*radius));
-              c=mix(c,vec3(.85,.92,1.)*face*mix(1.,hdrLights,.8),disc*(1.-cloudBand*.24));
-            }
-          }
-        gl_FragColor=vec4(c,1.);
-        #include <encodings_fragment>
-        }`
-    }));
-    sky.renderOrder=-10;
-    sky.frustumCulled=false;
-    scene.add(reflected(sky));
+    const sky=riverSky.create(T,{...horizonColors,skyMoon:moonDirection,skyTime:nightTime,
+      meteor,meteorHeading,hdrLights},touchInput.matches,screenMaterial);
+    scene.add(reflected(sky.mesh));
 
     const {center:riverCenter,bankX}=riverShore;
     const shoreRandom=seedRandom();
@@ -825,8 +752,7 @@
           vec3 normal=normalize(vec3(waveSlope.x,1.,waveSlope.y));
           vec3 lights;
           if(skyOnly){
-            float clouds;
-            lights=skyAtmosphere(reflect(-view,normal),clouds);
+            lights=skyAtmosphere(reflect(-view,normal));
           }else{
             lights=reflectionTaps(uv+offset,blur);
           }
@@ -1759,23 +1685,47 @@
     scene.add(reflected(bankHalo));
     bankMeshes.push(bankHalo);
 
-    // Thousands of distant envelopes use one point draw per pass. Their real
+    // Distant envelopes use one point draw per pass. Their real
     // positions also render into the river reflection, including on camera turns.
     const cloudPositions=[],cloudData=[];
+    // Some lanterns leave the same spot together and ride the same current.
+    // Keep their starting heights and individual flicker phases independent.
+    const releaseRandom=seedRandom();
+    let companions=0;
+    function skyLantern(x,height,z,size,phase,speed){
+      if(companions){
+        const anchor=cloudPositions.length-3*companions;
+        const spread=1.6+releaseRandom()*3.2;
+        x=cloudPositions[anchor]+Math.cos(phase)*spread;
+        z=cloudPositions[anchor+2]+Math.sin(phase)*spread;
+        height=cloudPositions[anchor+1]+(releaseRandom()-.5)*6;
+        speed=cloudData[anchor+2];
+        companions=companions>=4 || releaseRandom()<.52?0:companions+1;
+      }else if(releaseRandom()<.36)companions=1;
+      cloudPositions.push(x,height,z);
+      cloudData.push(size,phase,speed);
+    }
     for(let i=0;i<755;i++){
       const side=rand()<.63?-1:1;
       const upstream=rand()<.80;
       const z=upstream?-14-rand()*222:rand()*88-7;
       const h=1.3+39*Math.pow(rand(),2.2);
       const x=bankX(z,side)+side*(.45+rand()*1.7)-h*(.13+.23*rand())+(rand()-.5)*(3.4+h*1.55);
-      cloudPositions.push(x,h,z);
-      cloudData.push(.17+Math.pow(rand(),2)*.49,rand()*fullTurn,rand());
+      skyLantern(x,h,z,.13+Math.pow(rand(),2.3)*.63,rand()*fullTurn,rand());
     }
     // A smaller release drifts across the channel rather than tracing a hard edge at the bank.
+    companions=0;
     for(let i=0;i<175;i++){
       const h=5+35*rand(),z=-45-58*rand();
-      cloudPositions.push(riverCenter(z)+(rand()-.5)*(12+h*.82),h,z);
-      cloudData.push(.13+.27*rand(),rand()*fullTurn,rand());
+      skyLantern(riverCenter(z)+(rand()-.5)*(12+h*.82),h,z,.12+.36*rand()**2,rand()*fullTurn,rand());
+    }
+    // A few larger envelopes rise over open water nearer the walkway.
+    // Stagger their launches so they don't all pass overhead together.
+    for(let i=0;i<26;i++){
+      const z=6-i*8.5-releaseRandom()*6;
+      const x=riverCenter(z)+(i%2?1:-1)*(5+releaseRandom()*5);
+      cloudPositions.push(x,2+(i*15.3)%37,z);
+      cloudData.push(.91+releaseRandom()*.23,releaseRandom()*fullTurn,releaseRandom());
     }
     addRemembranceLights(cloudPositions,cloudData,ex,ez);
     const cloudGeo=new T.BufferGeometry();
@@ -1783,11 +1733,16 @@
     cloudGeo.setAttribute('lanternData',new T.Float32BufferAttribute(cloudData,3));
     const lightHeight={value:600};
     const cloudHasShoreProfile=renderer.capabilities.vertexTextures;
+    const sampleSky=renderer.capabilities.maxVertexTextures>=3;
     const cloudMaterial=new T.ShaderMaterial({
-      uniforms:{time:nightTime,viewportHeight:lightHeight,riverBankProfile:{value:shore.profile},hdrLights},
+      uniforms:{time:nightTime,viewportHeight:lightHeight,riverBankProfile:{value:shore.profile},hdrLights,moonDirection,
+        ...sky.cloudUniforms},
       transparent:true,depthWrite:false,
       vertexShader:`${cloudHasShoreProfile?riverShore.waterShader:''}
-        attribute vec3 lanternData;uniform float time,viewportHeight;varying float tint,visibility;
+        ${sampleSky?'uniform sampler2D cloudsA,cloudsB; uniform float cloudMix;':''}
+        uniform vec3 moonDirection;
+        attribute vec3 lanternData;uniform float time,viewportHeight;
+        varying float tint,visibility,softness;
         void main(){
         vec3 p=position;
         float rise=mod(position.y-1.3+time*(.19+.09*lanternData.z),40.);
@@ -1796,23 +1751,55 @@
         p.x+=.18*sin(time*.27+lanternData.y);
         float forest=${cloudHasShoreProfile?'1.-smoothstep(1.3,5.6,shoreDistance(p.xz))':'1.'};
         p.y=6.2+12.*forest+rise+.25*sin(time*.31+lanternData.y);
-        visibility=smoothstep(0.,1.1,rise)*(1.-smoothstep(37.,40.,rise))*.72;
+        float flame=.93+.07*sin(time*1.35+lanternData.y*9.);
+        float nearLight=smoothstep(.8,.91,lanternData.x);
+        float intensity=mix(.42+.55*fract(lanternData.y*13.71),.96,nearLight);
+        visibility=smoothstep(0.,1.1,rise)*(1.-smoothstep(37.,40.,rise))*flame*intensity;
         if(lanternData.z<0.){
           float drift=mod(position.y-3.+time*.27,12.);
           p=position+vec3(.35*sin(time*.27+lanternData.y),drift-position.y+3.,0.);
           visibility=smoothstep(0.,1.,drift)*(1.-smoothstep(10.,12.,drift));
         }
         vec4 mv=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;
-        gl_PointSize=clamp(lanternData.x*viewportHeight*projectionMatrix[1][1]/max(1.,-mv.z),1.7,22.);
-        visibility*=1.-.82*smoothstep(17.,116.,-mv.z);
-        tint=lanternData.z<0.?1.:lanternData.z;}`,
-      fragmentShader:`varying float tint,visibility;uniform float hdrLights;void main(){
-        vec2 p=gl_PointCoord*2.-1.;float d=length(p*vec2(1.33,1.));
-        float core=1.-smoothstep(.30,.53,d);
-        float halo=exp(-8.0*d*d)*(1.-smoothstep(.55,.91,d));
-        float base=smoothstep(-.15,.43,p.y);vec3 paper=mix(vec3(.92,.16,.023),vec3(1.,.87,.37),base);
-        vec3 c=mix(vec3(.96,.25,.045),paper,core);
-        gl_FragColor=vec4(c*(.72+.28*tint)*mix(1.,hdrLights,.64*core),(core*.96+(1.-core)*halo*.43)*visibility);
+        float limit=lanternData.z<0.?22.:max(18.,viewportHeight*mix(.024,.064,nearLight));
+        float size=clamp(lanternData.x*viewportHeight*projectionMatrix[1][1]/max(1.,-mv.z),2.2,limit);
+        gl_PointSize=size*2.25;
+        // Reuse the sky's current pair of hemispheres once per lantern.
+        // Only distant, high flights lose contrast in drifting cloud banks.
+        vec3 direction=normalize(p-cameraPosition);
+        float haze=0.;
+        ${sampleSky?`
+        vec2 uv=.5+.5*direction.xz/(1.+max(0.,direction.y));
+        float cover=mix(texture2D(cloudsA,uv).r,texture2D(cloudsB,uv).r,cloudMix);
+        haze=cover*smoothstep(15.,46.,p.y)*smoothstep(22.,64.,length(mv.xyz))
+          *smoothstep(.06,.29,direction.y);`:''}
+        softness=clamp(3.4/size,.045,.65)+.29*haze;
+        // Lose distant lights in the moon's glare before they cross its face.
+        visibility*=smoothstep(.021,.065,length(direction-moonDirection));
+        visibility*=(1.-.82*smoothstep(17.,116.,-mv.z))*(1.-.48*haze);
+        tint=lanternData.z<0.?1.:fract(lanternData.y*5.43);}`,
+      fragmentShader:`varying float tint,visibility,softness;uniform float hdrLights;void main(){
+        vec2 p=(gl_PointCoord*2.-1.)*5.4;
+        float radius2=dot(p,p);
+        if(radius2>27.)discard;
+        // Rounded paper sides, a hot lower third and a softly lit crown.
+        float side=p.x*1.32*(1.+.08*p.y);
+        float d=length(vec2(side,p.y))-.12*abs(side*p.y);
+        float core=1.-smoothstep(1.-softness,1.+softness,d);
+        vec2 wick=vec2(side,p.y-.48);
+        float flame=exp(-1.64*dot(wick,wick));
+        vec3 paper=mix(vec3(.95,.15,.023),vec3(1.,.59,.095),smoothstep(-1.,.52,p.y));
+        paper=mix(paper,vec3(1.32,1.13,.62+.23*tint),flame);
+        float rib=abs(abs(side)-.42+.12*p.y*p.y);
+        paper*=1.-.19*(1.-smoothstep(.01,.065,rib))*(1.-smoothstep(.08,.20,softness));
+        float halo=(.19*exp(-.49*radius2)+.067*exp(-.12*radius2))*(1.-smoothstep(14.,27.,radius2));
+        // At a few pixels across the paper and flame merge into one soft light.
+        float small=smoothstep(.32,.65,softness);
+        core=mix(core,.74*exp(-.82*radius2),small);
+        paper=mix(paper,vec3(1.,.57,.2),small);
+        halo*=1.-.56*small;
+        vec3 c=mix(vec3(1.,.37,.07),paper,core);
+        gl_FragColor=vec4(c*(.84+.16*tint)*mix(1.,hdrLights,.64*core),mix(halo,.98,core)*visibility);
         #include <encodings_fragment>
         }`
     });
@@ -3676,6 +3663,11 @@
                         +texture2D(image,screenUV-axis*3.230769).rgb);
           gl_FragColor=vec4(glow,1.);
         }`);
+    cloudsControl.parentElement.hidden=false;
+    cloudsControl.addEventListener('change',()=>{
+      saveGraphics(graphicsSettings());
+      resetFPS();
+    });
     const supportsAO=renderer.capabilities.isWebGL2 && (!samples ||
       gl.getInternalformatParameter(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,gl.SAMPLES)?.includes(samples));
     const ao=createRiverAO(T,film,screenMaterial,aoControl,supportsAO);
@@ -3946,6 +3938,7 @@
       pictureBulb.color.copy(bulbTint).multiplyScalar(Math.sqrt(hdrLights.value));
       camera.updateMatrixWorld();
       detailShore(camera.position);
+      sky.update(nightTime.value,cloudsControl.checked,drawPass);
       if(giUniforms?.riverGIEnabled.value){
         try{
           giEffect.update(nightTime.value);
@@ -4171,7 +4164,7 @@
     }
     function graphicsSettings(){
       return {shadows:shadowValues?.riverShadowMode.value ?? 0,moving:movingEnabled,
-        ao:aoControl.checked,frameCap:frameCaps[capControl.valueAsNumber],
+        volumetricClouds:cloudsControl.checked,ao:aoControl.checked,frameCap:frameCaps[capControl.valueAsNumber],
         exposure:exposureControl.valueAsNumber,renderScale:scaleControl.valueAsNumber,
         gi:Boolean(giUniforms?.riverGIEnabled.value),viewDistance:camera.far,
         grassDensity:grassControl.valueAsNumber*grassDensityScale,grassDensityScale};
@@ -4210,6 +4203,7 @@
       resetFPS();
     });
     async function applyStartupGraphics(settings,signal){
+      cloudsControl.checked=settings.volumetricClouds ?? (!touchInput.matches && renderer.capabilities.isWebGL2);
       aoControl.checked=Boolean(supportsAO && (settings.ao ?? !touchInput.matches));
       ao.configure?.();
       setFrameCap(settings.frameCap);
@@ -4324,9 +4318,10 @@
 
       const baseline=await testViewDistance(signal);
       signal.throwIfAborted();
-      if(!stored && aoControl.checked && !smooth(baseline)){
+      if(!stored && !smooth(baseline)){
+        cloudsControl.checked=false;
         aoControl.checked=false;
-        ao.configure();
+        ao.configure?.();
       }
       if(retestViewDistance){
         const url=new URL(location.href);
@@ -4918,7 +4913,7 @@
     opening?.abort();
     garden?.stand();
     if(quiet())setQuiet(false);
-    quietButton.hidden=aoControl.parentElement.hidden=true;
+    quietButton.hidden=aoControl.parentElement.hidden=cloudsControl.parentElement.hidden=true;
     sitButton.hidden=true;
     dialog.classList.remove('garden-guided','garden-paused','garden-reading');
     captureButton.hidden=capControl.parentElement.hidden=exposureControl.parentElement.hidden=scaleControl.parentElement.hidden=true;
