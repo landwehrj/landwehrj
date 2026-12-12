@@ -90,7 +90,7 @@ function createRiverWildlife(T,scene,reflected,shore,waterLevel,random){
       leaf.scale.setScalar(scale);
       leaf.updateMatrix();
       leaves.setMatrixAt(visible++,leaf.matrix);
-      if(afloat>0 && afloat<2.4 && impacts<rings.length)rings[impacts++].set(x,z,afloat);
+      if(afloat>0 && afloat<3.2 && impacts<rings.length)rings[impacts++].set(x,z,afloat);
     }
     leaves.count=visible;
     if(visible)leaves.instanceMatrix.needsUpdate=true;

@@ -682,6 +682,11 @@ const riverShore = (() => {
           '#include <lights_fragment_maps>',`
           #include <lights_fragment_maps>
           vec3 bankNormal=inverseTransformDirection(geometry.normal,viewMatrix);
+          ${ground?`
+          // The water already reflects moonlight. Attenuate the second,
+          // grazing highlight from the submerged mud before adding lamp light.
+          float exposed=smoothstep(-.04,.15,riverSurface.y-(${litHeight}));
+          reflectedLight.directSpecular*=mix(.035,1.,exposed);`:''}
           float skyView=smoothstep(-.34,.86,bankNormal.y);
           float openRiver=.52+.48*abs(bankNormal.x);
           irradiance+=mix(vec3(.028,.039,.065),vec3(.143,.195,.307),skyView)*openRiver;
@@ -811,7 +816,7 @@ const riverShore = (() => {
           #include <roughnessmap_fragment>
           roughnessFactor=clamp(roughnessFactor+.30*(grain.g-.5)+${ground?'.045':'.10'}*(microRelief-.5)
             ${ground?'+.13*carpet-.14*smoothstep(.28,.59,paintGrain)':pigment?'+.16*baseMoss':''},.44,.98);
-          roughnessFactor=mix(roughnessFactor,${ground?'.23':'.19'},wet);
+          roughnessFactor=mix(roughnessFactor,${ground?'.38':'.19'},wet);
         `).replace('#include <normal_fragment_maps>',`
           #include <normal_fragment_maps>
           vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);

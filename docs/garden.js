@@ -462,6 +462,39 @@
     };
   }
 
+  // Bake a tile of overlapping wave slopes. Integer frequencies join at
+  // the edges, and mipmaps filter out wavelengths smaller than a pixel.
+  function lakeSlopes(T){
+    const size=128,random=seedRandom(),slopes=new Float32Array(size*size*2);
+    const cosine=Float32Array.from({length:size},(_,i)=>Math.cos(fullTurn*i/size));
+    for(let i=0;i<40;i++){
+      const x=Math.round((random()-.5)*15),z=5+Math.floor(random()*13);
+      const phase=Math.floor(random()*size),weight=.074/Math.hypot(x,z);
+      for(let row=0;row<size;row++){
+        for(let col=0;col<size;col++){
+          const v=weight*cosine[(col*x+row*z+phase)&(size-1)];
+          const index=(row*size+col)*2;
+          slopes[index]+=x*v;
+          slopes[index+1]+=z*v;
+        }
+      }
+    }
+    const data=new Uint8ClampedArray(size*size*4);
+    for(let i=0;i<size*size;i++){
+      data[4*i]=128+127*slopes[2*i];
+      data[4*i+1]=128+127*slopes[2*i+1];
+      data[4*i+3]=255;
+    }
+    const map=new T.DataTexture(new Uint8Array(data.buffer),size,size);
+    map.wrapS=map.wrapT=T.RepeatWrapping;
+    map.magFilter=T.LinearFilter;
+    map.minFilter=T.LinearMipmapLinearFilter;
+    map.generateMipmaps=true;
+    map.anisotropy=2;
+    map.needsUpdate=true;
+    return map;
+  }
+
   function makeGarden(atlas,photoMaterials) {
     const T = THREE, rand = seedRandom();
     const renderer = new T.WebGLRenderer({antialias:true, alpha:false, powerPreference:'default'});
@@ -593,6 +626,7 @@
     const overlookEntranceZ=ez+landingDepth/2;
     const boatBerth={x:arrivalDock[0]+2.48,z:entryThresholdZ+2.25};
     const boatWaterFrame={value:new T.Vector4(boatBerth.x,boatBerth.z,1,0)};
+    const nearbyLamp=new T.Vector4(0,0,0,0);
     const moorings=[...rooms,{x:ex,z:ez,width:landingWidth,depth:landingDepth},
       {x:arrivalDock[0],z:(arrivalDock[1]+entryThresholdZ)/2,width:bridges[0].width,depth:bridges[0].length}];
     const wakeX=Math.min(...moorings.map(room=>room.x-room.width/2))-1.2;
@@ -629,7 +663,7 @@
       extensions:{derivatives:true},
       uniforms:{...photoUniforms,...horizonUniforms,skyOnly,reflectionPixel:{value:reflectionPixel},poolProjection:{value:poolMatrix},reflectedView:{value:reflection.texture},projection:{value:reflectionMatrix},time:nightTime,
         riverBankProfile:{value:shore.profile},pileWakes:{value:pileWakes},wakeBounds:{value:wakeBounds},moonDirection,hdrLights,
-        boatWaterFrame,leafRings:{value:wildlife.rings},portraitLight:{value:0},navy:{value:color('#02060d')},
+        boatWaterFrame,nearbyLamp:{value:nearbyLamp},leafRings:{value:wildlife.rings},rippleMap:{value:lakeSlopes(T)},portraitLight:{value:0},navy:{value:color('#02060d')},
         submergedDepth:{value:submergedDepth},waterScreen,waterCamera},
       vertexShader:`uniform mat4 projection;varying vec4 reflected;varying vec3 world;
         void main(){vec4 p=modelMatrix*vec4(position,1.);world=p.xyz;reflected=projection*p;
@@ -640,9 +674,9 @@
         ${riverShore.mistShader}
         ${horizonFog}
         uniform mat4 poolProjection;
-        uniform sampler2D reflectedView,pileWakes;
+        uniform sampler2D reflectedView,pileWakes,rippleMap;
         uniform bool skyOnly;
-        uniform vec4 wakeBounds,boatWaterFrame;
+        uniform vec4 wakeBounds,boatWaterFrame,nearbyLamp;
         uniform vec3 leafRings[4];
         uniform float time,portraitLight,hdrLights;
         uniform vec3 navy,moonDirection;
@@ -668,36 +702,40 @@
           return (vec2(dy.y,-dy.x)*dFdx(h)+vec2(-dx.y,dx.x)*dFdy(h))
                  *sign(det)/max(abs(det),1.e-7);
         }
-        vec3 reflectionTaps(vec2 uv,vec2 stepUV){
-          vec2 margin=2.*stepUV+reflectionPixel;
-          vec2 tap=clamp(uv,margin,1.-margin);
-          return texture2D(reflectedView,tap).rgb*.38
-               +(texture2D(reflectedView,tap+stepUV).rgb+texture2D(reflectedView,tap-stepUV).rgb)*.22
-               +(texture2D(reflectedView,tap+2.*stepUV).rgb+texture2D(reflectedView,tap-2.*stepUV).rgb)*.09;
+        vec2 rippleSlope(vec2 p,vec2 axis,float scale,float travel){
+          mat2 rotation=mat2(axis,vec2(-axis.y,axis.x));
+          vec2 uv=(p*rotation+vec2(0.,travel))/scale;
+          return rotation*((texture2D(rippleMap,uv).rg*255.-128.)/127.);
+        }
+        float lampMask(vec3 color){
+          return smoothstep(.048,.23,color.r-color.b)*smoothstep(.036,.16,color.g);
+        }
+        vec3 mirrorTap(vec2 uv){
+          return texture2D(reflectedView,clamp(uv,reflectionPixel,1.-reflectionPixel)).rgb;
         }
         void main(){
           vec2 p=world.xz;
           vec3 ray=cameraPosition-world;
           float dist=length(ray);
           vec3 view=ray/dist;
-          float grazing=1.-clamp(view.y,0.,1.);
-          vec2 breeze=(p+time*vec2(.022,-.016))/29.;
-          float wind=smoothstep(.28,.72,.74*lakeNoise(breeze)+.26*lakeNoise(breeze*1.83+5.));
-          wind=mix(wind,1.,.45*riverGust(p,time));
+          vec2 breeze=(p+time*vec2(.06,-.042))/18.;
+          float wind=smoothstep(.32,.69,.64*lakeNoise(breeze)+.36*lakeNoise(breeze*2.35+5.));
+          wind=mix(wind,1.,.32*riverGust(p,time));
           float bend=lakeNoise(p*.29)*2.8;
-          vec2 broad=vec2(.23,.973),medium=vec2(-.38,.925),crossing=vec2(.35,.937);
-          vec2 fine=vec2(.67,.742),capillary=vec2(.12,.993);
-          float swell=dot(p,broad)*.72-time*.019;
-          float ripple=dot(p,medium)*7.8-time*.136+bend+.46*sin(swell);
-          float crossWave=dot(p,crossing)*6.2+time*.15+1.8*lakeNoise(p*.39+8.);
-          float chop=dot(p,fine)*17.7+time*.29+bend*.64;
-          float shimmer=dot(p,capillary)*44.-time*1.06-bend;
-          float rippleCoverage=resolveWave(ripple);
-          float midSlope=cos(ripple)*rippleCoverage,crossSlope=cos(crossWave)*resolveWave(crossWave);
-          float fineSlope=cos(chop)*resolveWave(chop),capSlope=cos(shimmer)*resolveWave(shimmer);
-          vec2 waveSlope=broad*(.023*cos(swell))
-            +mix(.22,1.,wind)*(medium*(.053*midSlope)+crossing*(.047*crossSlope)
-                              +fine*(.042*fineSlope)+capillary*(.032*capSlope));
+          // Long, crossing swells tilt the surface and bend the shorter wave fronts.
+          vec2 roll=rippleSlope(p,vec2(.643,-.766),46.,.052*time);
+          vec2 swell=rippleSlope(p,vec2(.9397,.342),29.,-.085*time);
+          vec2 current=p+.31*roll+.19*swell;
+          vec2 waves=rippleSlope(current,vec2(.891,-.454),10.7,-.059*time);
+          vec2 chop=rippleSlope(current,vec2(.669,.743),5.1,.043*time);
+          // Bend the short ripples with the swells and let them thin out in
+          // sheltered patches. Keep their headings close to the prevailing waves.
+          vec2 rippleUV=p+.094*roll-.065*swell+.026*waves;
+          float detail=mix(.70,.90,wind);
+          vec2 fine=detail*rippleSlope(rippleUV,vec2(.985,-.174),1.93,-.034*time);
+          vec2 capillary=detail*rippleSlope(rippleUV+.014*chop,vec2(.944,-.33),.83,.022*time);
+          vec2 waveSlope=.04*roll+.05*swell+mix(.51,1.,wind)*.105*waves
+                         +mix(.31,1.,wind)*(.085*chop+.053*fine+.036*capillary);
 
           float bank=shoreDistance(p);
           float shallows=1.-smoothstep(.05,1.55,bank);
@@ -736,48 +774,86 @@
             if(age<0.)break;
             vec2 delta=p-leafRings[i].xy;
             float radius=length(delta);
-            float crest=radius-.41*age;
-            float envelope=exp(-90.*crest*crest)*(1.-smoothstep(.4,2.4,age));
-            waveSlope+=.105*envelope*sin(crest*54.)*delta/max(.025,radius);
+            float crest=radius-.47*age;
+            float envelope=exp(-26.*crest*crest)*smoothstep(0.,.19,age)*(1.-smoothstep(.6,3.2,age));
+            float resolved=1.-smoothstep(.055,.16,fwidth(radius));
+            waveSlope+=.106*envelope*sin(crest*31.)*resolved*delta/max(.025,radius);
           }
 
           float still=portraitLight*(1.-smoothstep(3.,13.,abs(p.x+2.)))*smoothstep(202.,208.,-p.y);
           vec2 uv=.5+.5*reflected.xy/reflected.w;
           vec3 viewSlope=mat3(viewMatrix)*vec3(waveSlope.x,0.,waveSlope.y);
-          vec2 offset=vec2(.036*viewSlope.x,-.24*viewSlope.z)
-                     *mix(1.,.33,grazing)*mix(1.,.21,still);
-          // Keep the lantern core crisp between short vertical ripples.
-          float streak=mix(.0034,.00087,pow(grazing,3.))*mix(.65,1.18,wind);
-          vec2 blur=vec2(reflectionPixel.x*.25,max(reflectionPixel.y*.40,streak));
+          // Along-view tilt stays effective when looking down at the lake.
+          float tilt=dot(waveSlope,view.xz)/max(length(view.xz),.28);
+          float closeView=smoothstep(.17,.73,view.y);
+          // Short crosswind ripples split the bright crests into glints
+          // without adding high-frequency distortion to the clouds or wood.
+          vec2 moonAxis=normalize(moonDirection.xz);
+          vec2 transverse=vec2(-moonAxis.y,moonAxis.x);
+          vec2 microUV=rippleUV-.44*transverse*dot(rippleUV,transverse)+.016*chop+.006*fine;
+          vec2 micro=detail*rippleSlope(microUV,transverse,.67,.021*time);
+          float sparkle=dot(micro+.35*fine,moonAxis);
+          vec2 offset=vec2(.027*viewSlope.x,-.084*tilt)
+                     *mix(1.,4.8,closeView)*mix(1.,.21,still);
+          float facet=dot(waves+chop+.7*fine+.58*capillary,vec2(.53,.94))+.53*swell.y;
+          float shimmerMask=smoothstep(-.34,.6,facet);
+          float crestLight=smoothstep(-.12,.57,facet+sparkle+.32*capillary.y);
           vec3 normal=normalize(vec3(waveSlope.x,1.,waveSlope.y));
-          vec3 lights;
+          vec3 lights,lanternGlints=vec3(0.);
           if(skyOnly){
             lights=skyAtmosphere(reflect(-view,normal));
           }else{
-            lights=reflectionTaps(uv+offset,blur);
+            // The same moving facets carry the reflected sky and the lamps.
+            // Retain some of the local radiance even between bright streaks.
+            vec2 tap=uv+offset;
+            float stretch=mix(1.28,.68,closeView);
+            vec2 streak=vec2(.066*viewSlope.x,-stretch*tilt+.026*sparkle)*(1.-.86*still);
+            vec2 spread=vec2(0.,.011*(chop.y-waves.y));
+            vec3 base=mirrorTap(tap);
+            vec3 a=mirrorTap(tap+streak);
+            vec3 b=mirrorTap(tap-.94*streak+spread);
+            vec3 c=mirrorTap(tap+.38*streak-spread);
+            vec3 trail=.48*a*lampMask(a)+.30*b*lampMask(b)+.22*c*lampMask(c);
+            float source=lampMask(base)*(1.-.85*still);
+            lights=mix(base,base/(1.+5.*base.r),source);
+            lanternGlints=(trail*(.26+6.4*crestLight)
+                         +base*source*closeView*(.045+.46*crestLight))*(1.-.88*still);
           }
-          float warmLight=smoothstep(.035,.22,lights.r-lights.b);
-          float facet=.43*midSlope+.43*crossSlope+.51*fineSlope+.34*capSlope;
-          float shimmerMask=mix(.12,1.33,smoothstep(-.33,.54,facet));
-          lights*=mix(1.,shimmerMask,warmLight*(1.-.84*still));
           float noV=max(dot(normal,view),0.);
           float fresnel=.02+.98*pow(1.-noV,5.);
           vec3 skyHalfway=normalize(view+moonDirection);
-          float noH=max(dot(normal,skyHalfway),.01);
-          float roughness=mix(.031,.057,wind);
-          float slopeSq=(1.-noH*noH)/(noH*noH);
-          float moonGlint=exp(-slopeSq/(roughness*roughness));
-          // Broader silver path broken by the tiny ripples between sharp glints.
-          float silver=exp(-slopeSq/.025)*(.08+.17*shimmerMask);
-          vec3 skyGlints=vec3(.58,.74,.98)*(moonGlint*.98+silver)*(1.-.92*still)*hdrLights;
+          // The bright path is narrow across the moon's bearing and
+          // longer along it. Broader swells carry a softer silver sheen.
+          vec2 slopeError=normal.xz-skyHalfway.xz;
+          float along=dot(slopeError,moonAxis)+.074*sparkle;
+          float across=dot(slopeError+.07*micro+.028*capillary,transverse);
+          float roughness=mix(.022,.031,wind);
+          float moonGlint=exp(-(across*across+.13*along*along)/(roughness*roughness));
+          // Different sets of small crests catch the light as the swell passes.
+          float glintMask=smoothstep(-.16,.53,sparkle+.64*capillary.y+.46*chop.y-.35*roll.x);
+          float silver=exp(-dot(slopeError,slopeError)/.036)
+                      *(.025+shimmerMask*shimmerMask*(.42+1.55*glintMask));
+          vec3 skyGlints=vec3(.79,.89,1.)*(moonGlint*(.39+8.4*glintMask)+silver)*(1.-.92*still)*hdrLights;
           vec3 silt=vec3(.0072,.0065,.0038);
           vec3 deepWater=mix(silt,navy,smoothstep(.016,.30,waterDepth));
-          vec3 river=mix(deepWater,lights,fresnel)+skyGlints*(fresnel+.106);
+          vec3 river=mix(deepWater,lights,fresnel)+skyGlints*(fresnel+.14)
+                    +lanternGlints*(fresnel+.74*closeView);
+          // The paper lantern can be in view even when its mirror image falls
+          // below the frame. Let the nearest one light the crests underneath it.
+          if(nearbyLamp.w>0.){
+            vec3 toLamp=nearbyLamp.xyz-world;
+            float pool=exp(-dot(toLamp.xz,toLamp.xz)*.74);
+            vec3 halfway=normalize(view+normalize(toLamp));
+            vec2 error=normal.xz+.055*micro-halfway.xz;
+            float flash=exp(-dot(error,error)*63.);
+            float warm=pool*(.007+.05*crestLight)+flash*(.08+.92*crestLight);
+            river+=vec3(1.,.46,.13)*warm*nearbyLamp.w*hdrLights*(1.-still);
+          }
           float meniscus=smoothstep(.012,.046,waterDepth)*(1.-smoothstep(.054,.135,waterDepth));
           river*=1.-.13*meniscus*(1.-still);
           vec2 berthDistance=fromBoat*vec2(.22,.15);
           float berth=exp(-dot(berthDistance,berthDistance));
-          float rippleGlints=smoothstep(.80,1.11,.66*midSlope+.39*crossSlope+.24*capSlope);
+          float rippleGlints=smoothstep(.58,1.05,facet);
           float glintBreakup=.46+.54*lakeNoise(p*vec2(.72,1.7));
           river+=vec3(.034,.057,.094)*berth*rippleGlints*glintBreakup*(.037+.40*fresnel);
           float haze=lowRiverMist(cameraPosition,world,${waterLevel.toFixed(2)},time);
@@ -791,7 +867,7 @@
             float fur=texture2D(furMask,q).a;
             float strength=(.70+.16*shimmerMask)*mix(.58,1.,sqrt(fresnel))*fur*portraitLight;
             vec3 pigment=furColor(q)*vec3(.83,.93,1.);
-            float crest=smoothstep(.87,.995,sin(ripple+.40*sin(chop)))*rippleCoverage;
+            float crest=smoothstep(.46,.90,facet);
             float glint=crest*(.5+.5*sin(p.x*2.8+sin(p.y*4.-time*.5)));
             river=mix(river,pigment*(1.-.12*crest),strength)
                 +(lights*.10+vec3(.022,.043,.060)*glint)*strength;
@@ -3470,6 +3546,7 @@
       shore.lighting.sources.needsUpdate=true;
       bankHazePower.needsUpdate=true;
       for(const mesh of bankMeshes)mesh.instanceMatrix.needsUpdate=true;
+      nearbyLamp.w=0;
       lanterns.forEach(({x,y,z,size,phase,glow,fixture,mountHeight,cordIndex,movingPath,flight},i)=>{
         const lift=Math.sin(t*.36+phase), drift=Math.sin(t*.21+phase*1.2);
         if(mountHeight){
@@ -3479,9 +3556,10 @@
           support.position.copy(flight.center);
           if(movingPath){
             const offset=movingPath.phase;
-            support.position.addScaledVector(flight.drift,Math.sin(t*.54+offset))
-              .addScaledVector(flight.sway,Math.sin(t*.62+offset));
-            support.position.y+=.13*Math.sin(t*.88+offset);
+            // Keep the full clearance from the walk, but use only part of that space.
+            support.position.addScaledVector(flight.drift,.65*Math.sin(t*.32+offset))
+              .addScaledVector(flight.sway,.55*Math.sin(t*.30+offset));
+            support.position.y+=.10*Math.sin(t*.57+offset);
           }else if(fixture){
             support.position.addScaledVector(flight.drift,drift)
               .addScaledVector(flight.sway,Math.cos(t*.24+phase));
@@ -3507,6 +3585,12 @@
           collars.setMatrixAt(cordIndex,support.matrix);
         }
         glow.position.set(support.position.x,support.position.y+.31*size,support.position.z);
+        if(movingPath){
+          // The short ranges fade out between crossings, even with moving shadows off.
+          const distance=camera.position.distanceTo(glow.position);
+          const power=size*(1-T.MathUtils.smoothstep(distance,4,7));
+          if(power>nearbyLamp.w)nearbyLamp.set(glow.position.x,glow.position.y,glow.position.z,power);
+        }
         glow.scale.setScalar(size*(1.13+.037*lift));
       });
       lanternMeshes.forEach(obj=>obj.instanceMatrix.needsUpdate=true);
@@ -4000,6 +4084,7 @@
         }
         // Preserve the main view's light count and shader variants in the mirror.
         for(const light of sceneLights)light.intensity=0;
+        sky.mesh.material.uniforms.mirrorView.value=true;
         renderer.render(scene,mirror);
       }catch(error){
         if(gl.isContextLost())throw error;
@@ -4010,6 +4095,7 @@
         reflection.dispose();
         if(!opening)display.notify('Using simpler water reflections.');
       }finally{
+        sky.mesh.material.uniforms.mirrorView.value=false;
         sceneLights.forEach((light,i)=>{light.intensity=lightLevels[i]});
       }
     }

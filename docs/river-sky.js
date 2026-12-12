@@ -144,6 +144,7 @@ const riverSky=(()=>{
   const skyShader=atmosphere+noise+wind+`
     uniform sampler2D cloudsA,cloudsB;
     uniform float cloudMix,skyTime,meteor,hdrLights;
+    uniform bool mirrorView;
     uniform vec2 meteorHeading;
     varying vec3 place;
     vec3 starSeed(vec2 id){
@@ -244,7 +245,9 @@ const riverSky=(()=>{
       c+=silver*direct+vec3(.44,.55,.69)*lining*(.009+.045*scattered+.42*aureole)*(.34+2.5*direct);
       // Direct light has a shorter path through the thin upper layer.
       // Apply its extinction separately from the dim ambient sky.
-      if(angle>.97){
+      // The lake resolves the lunar disc as specular glints on its waves.
+      // Only the clouds and broad atmospheric glow belong in the mirror.
+      if(!mirrorView && angle>.97){
         vec3 across=normalize(cross(vec3(0.,1.,0.),skyMoon));
         vec3 up=cross(skyMoon,across);
         vec2 lunar=vec2(dot(d,across),dot(d,up))/.018;
@@ -268,7 +271,7 @@ const riverSky=(()=>{
     const cloudsA={value:null},cloudsB={value:null},cloudMix={value:0};
     const mesh=new T.Mesh(new T.SphereGeometry(1,48,24),new T.ShaderMaterial({
       side:T.BackSide,depthWrite:false,toneMapped:false,extensions:{derivatives:true},
-      uniforms:{...uniforms,skyNoiseMap,cloudsA,cloudsB,cloudMix},
+      uniforms:{...uniforms,skyNoiseMap,cloudsA,cloudsB,cloudMix,mirrorView:{value:false}},
       vertexShader:`varying vec3 place;
         void main(){
           place=position;
