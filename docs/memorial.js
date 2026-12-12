@@ -23,17 +23,91 @@ const memorialPhotoMemories = new Map(
     chair: ['The warm chair', chair],
     monitor: ['At the computer', [...kitten, ...work]]
   };
+  const photoEdition = new URLSearchParams(location.search).has('photos');
+  const photoPath = id => 'photos/' + String(id).padStart(2, '0') + '.webp';
+
+  function buildPhotoMemorial() {
+    document.title = 'Photo memorial · The Lead Programmer’s Chair';
+    document.body.classList.add('photo-edition');
+    const deskLink = new URL(location.href);
+    deskLink.searchParams.delete('photos');
+    deskLink.hash = '';
+    document.querySelector('.wordmark').href = deskLink.href;
+    const walk = document.querySelector('nav a');
+    walk.href = deskLink.href + '#memorial';
+    walk.textContent = 'Walk the river';
+    const book = document.querySelector('#desk');
+    const intro = document.querySelector('.intro');
+    intro.querySelector('.primary').remove();
+    intro.querySelector('.resume-walk').remove();
+    intro.querySelector('.visit-options').remove();
+    book.replaceChildren(intro);
+    const readingOrder = [];
+    function page(title, ids, verseId) {
+      readingOrder.push(...ids);
+      const section = document.createElement('section');
+      const heading = document.createElement('h2');
+      heading.textContent = title;
+      const prints = document.createElement('div');
+      prints.className = 'album-prints';
+      for (const id of ids) {
+        const print = document.createElement('button');
+        print.dataset.open = 'all';
+        print.dataset.photo = id;
+        const image = new Image();
+        image.loading = 'lazy';
+        image.alt = '';
+        image.src = photoPath(id);
+        const label = document.createElement('span');
+        label.textContent = memorialPhotoDescriptions[id - 1];
+        print.append(image, label);
+        prints.append(print);
+      }
+      section.append(heading, prints);
+      if (verseId) {
+        const verse = memorialPhotoMemories.get(verseId).cloneNode(true);
+        verse.className = 'album-verse';
+        section.append(verse);
+      }
+      book.append(section);
+    }
+    page(chapters.kitten[0], kitten);
+    page(chapters.work[0], work, 13);
+    page(chapters.chair[0], [15,16,17], 16);
+    page('Quiet hours', [2,3], 2);
+    page('The last overlook', [1], 1);
+    chapters.all[1] = readingOrder;
+  }
+
+  if (photoEdition) {
+    buildPhotoMemorial();
+  } else {
+    // Keep the photo edition independent of WebGL, the desk model and river audio.
+    // Fetch in parallel, executing in dependency order after the DOM is ready.
+    for (const src of [
+      'vendor/three.min.js', 'coat.js', 'desk.js', 'river-walk.js?v=forward-tour',
+      'river-shore.js?v=nightfall', 'river-portrait.js?v=refined-finale',
+      'river-sounds.js?v=soaked', 'river-audio.js?v=nightfall',
+      'river-gi.js?v=bridge-joins', 'river-shadows.js?v=raster-shadow-full',
+      'river-display.js?v=taskbar-bounds', 'river-wildlife.js', 'garden.js?v=hdr-lights'
+    ]) {
+      const script = document.createElement('script');
+      script.async = false;
+      script.src = src;
+      document.head.append(script);
+    }
+  }
   let slides = [], position = 0;
   function showPhoto() {
     const id = slides[position];
-    photo.src = 'photos/' + String(id).padStart(2, '0') + '.webp';
+    photo.src = photoPath(id);
     photo.alt = memorialPhotoDescriptions[id - 1];
     let caption = 'A few old memories with my friend.';
     if (id === 4 || id === 5) caption = 'Protecting me while I worked as kitten:';
     if (id === 6) caption = 'Keeping guard of my monitor in the early days:';
     if (work.includes(id)) caption = 'And years later protecting my computer from all sides...';
     if (chair.includes(id)) caption = 'As an old lady she loved stealing warm computer chairs to become the lead programmer:';
-    document.querySelector('#caption').textContent = caption.replace(/:$/, '.');
+    document.querySelector('#caption').textContent = photoEdition ? photo.alt : caption.replace(/:$/, '.');
     const verse = memorialPhotoMemories.get(id);
     memory.replaceChildren();
     if (verse) memory.append(...verse.cloneNode(true).childNodes);

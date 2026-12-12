@@ -1,5 +1,13 @@
 (() => {
   const dialog = document.querySelector('#memorial');
+  const display=createRiverDisplay(dialog);
+  const captureButton=dialog.querySelector('#garden-capture');
+  const capControl=dialog.querySelector('#garden-frame-cap');
+  const frameCaps=[0,24,30,40,45,55,60,72,75,90,120,144,165,240];
+  capControl.max=frameCaps.length-1;
+  const exposureControl=dialog.querySelector('#garden-exposure');
+  const scaleControl=dialog.querySelector('#garden-scale');
+  const resolutionLabel=dialog.querySelector('#garden-resolution');
   const view = dialog.querySelector('.garden-view');
   const fallback = dialog.querySelector('.garden-fallback');
   const fallbackStatus=fallback.querySelector('#garden-fallback-status');
@@ -49,13 +57,32 @@
     rasterPreview && previewParams.get('shadow-layout')==='focused'?'focused':'full';
   const movingShadowLabel=rasterPreview?'Rasterized shadows':trianglePreview?'Triangle shadows':'Moving shadows';
   const graphicsKey='lantern-river.graphics.v1'+(rasterPreview?'.raster':trianglePreview?'.triangle':'');
+  const locationKey='lantern-river.position.v1';
+  const resumeLink=document.querySelector('.resume-walk');
+  function savedPosition(){
+    try{
+      const point=JSON.parse(localStorage.getItem(locationKey));
+      if(point && [point.x,point.z,point.pitch,point.yaw].every(Number.isFinite)
+        && riverWalk.walkable(point.x,point.z))return point;
+    }catch{}
+    return null;
+  }
+  resumeLink.hidden=!savedPosition();
   const viewer = document.querySelector('#viewer');
   const enlarge = document.querySelector('#garden-enlarge');
   const releaseButton=dialog.querySelector('#garden-release');
   const releaseStatus=dialog.querySelector('#garden-release-status');
+  const sitButton=dialog.querySelector('#garden-sit');
+  const standButton=dialog.querySelector('#garden-stand');
+  const topPanel=dialog.querySelector('.garden-top');
   const fallbackLantern=fallback.querySelector('.fallback-lantern');
   const farewell = document.querySelector('#garden-farewell');
-  farewell.textContent = document.querySelector('#poems .closing em').textContent;
+  const goodbye=document.querySelector('#poems .closing em').textContent;
+  const partingLines=document.querySelector('#parting-lines').cloneNode(true);
+  partingLines.removeAttribute('id');
+  const signature=document.createElement('em');
+  signature.textContent=goodbye;
+  farewell.append(partingLines,signature);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const {rooms,bridges,route,trail,entrance:arrivalDock,end,landingWidth,landingDepth,lanternSpans,bridgePoint} = riverWalk;
   const order = [...rooms.flatMap(room=>room.photos),1];
@@ -67,10 +94,10 @@
   const captionEl = document.querySelector('#garden-caption');
   const locationEl = document.querySelector('#garden-count');
   let current = 0, garden, gardenAssets, opening, frame = 0, previousTime = 0;
-  let fpsFrom=0,fpsFrames=0;
+  let fpsFrom=0,fpsFrames=0,frameInterval=0,nextFrameTime=0;
   let visibilityRevision=0;
   let desiredMusic = true, audioAttempt = 0, entrance;
-  let lanternReleased=false;
+  let lanternReleased=false,lanternArrived=false;
   let fallbackRippleFrame=0;
   const portraitArrival={x:.92,y:.82};
   const portraitRippleDuration=3.6;
@@ -189,8 +216,8 @@
   }
   function loadShadowMaps(mode){
     return Promise.all([
-      loadShadowTexture('river-shadow-mask.png?v=weathered-mooring'),
-      mode>1?loadShadowTexture('river-shadow-depth.png?v=weathered-mooring',true):null
+      loadShadowTexture('river-shadow-mask.png?v=keepsakes'),
+      mode>1?loadShadowTexture('river-shadow-depth.png?v=keepsakes',true):null
     ]);
   }
   function saveGraphics(settings){
@@ -298,6 +325,7 @@
     locationEl.textContent=(room?.name || 'The last overlook')+' · '+(current+1)+' / '+order.length;
     enlarge.dataset.photo = id;
     if (!fallback.hidden) {
+      if(id!==1)showPartingLines(false);
       const image = fallback.querySelector('img');
       image.src = 'photos/' + String(id).padStart(2,'0') + '.webp';
       image.alt = caption;
@@ -327,14 +355,35 @@
     });
     ctx.globalAlpha=1;
   }
+  const musicLevel=.53,tributeEnd=13;
+  function showPartingLines(visible){
+    if(dialog.classList.contains('garden-tribute')===visible)return;
+    dialog.classList.toggle('garden-tribute',visible);
+    farewell.hidden=!visible;
+  }
+  // Both the 3D flight and the photo fallback use time since the lantern joined the portrait.
+  function lanternArrival(age,atDock){
+    if(age<0)return;
+    if(!lanternArrived){
+      lanternArrived=true;
+      if(atDock){
+        ambience.lantern(true);
+        releaseStatus.textContent='Your lantern has joined the others.';
+      }
+    }
+    const swell=atDock && age<6?Math.sin(Math.PI*age/6)**2:0;
+    music.volume=musicLevel+.115*swell;
+    showPartingLines(atDock && age>=1.5 && age<tributeEnd);
+  }
   function startFallbackRipple(){
-    if(reduced.matches)return;
     // The CSS lantern reaches its destination at 78% of its nine-second flight.
-    const arrival=performance.now()+7020;
+    const arrival=performance.now()+(reduced.matches?0:7020);
     function tick(now){
       const age=(now-arrival)/1000;
-      if(age>=0 && fallback.classList.contains('overlook'))drawFallbackSky(reduced.matches?-1:age);
-      if(age<portraitRippleDuration && !reduced.matches)fallbackRippleFrame=requestAnimationFrame(tick);
+      const atDock=fallback.classList.contains('overlook');
+      if(age>=0 && atDock && !reduced.matches && age<=portraitRippleDuration)drawFallbackSky(age);
+      lanternArrival(age,atDock);
+      if(age<tributeEnd)fallbackRippleFrame=requestAnimationFrame(tick);
     }
     fallbackRippleFrame=requestAnimationFrame(tick);
   }
@@ -370,7 +419,7 @@
   }
   dialog.addEventListener('pointerup',activateOnInteraction);
   dialog.addEventListener('keydown',activateOnInteraction);
-  music.volume = .53;
+  music.volume = musicLevel;
   music.addEventListener('play', audioLabel);
   music.addEventListener('pause', audioLabel);
   function playMusic() {
@@ -402,7 +451,6 @@
   function makeGarden(atlas,photoMaterials) {
     const T = THREE, rand = seedRandom();
     const renderer = new T.WebGLRenderer({antialias:true, alpha:false, powerPreference:'default'});
-    renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
     renderer.outputEncoding = T.sRGBEncoding;
     renderer.physicallyCorrectLights=true;
     renderer.toneMapping=T.ACESFilmicToneMapping;
@@ -516,10 +564,14 @@
         vec3 sky=skyAtmosphere(normalize(world-cameraPosition),clouds);
         return mix(shaded,sky,haze);
       }`;
+    const meteor={value:-1};
+    // Apply gain at the light sources so the mirror sees the same radiance.
+    // Standard output and PNG captures always use unit gain.
+    const hdrLights={value:1};
     const sky=new T.Mesh(new T.SphereGeometry(1,64,24),new T.ShaderMaterial({
       side:T.BackSide,depthTest:false,depthWrite:false,toneMapped:false,
       extensions:{derivatives:true},
-      uniforms:{...horizonColors,moonDirection},
+      uniforms:{...horizonColors,moonDirection,meteor,hdrLights},
       vertexShader:`varying vec3 place;
         void main(){
           place=position;
@@ -527,7 +579,7 @@
           gl_Position.z=gl_Position.w;
         }`,
       fragmentShader:`${horizonShader}
-        uniform vec3 moonDirection;varying vec3 place;
+        uniform vec3 moonDirection;uniform float meteor,hdrLights;varying vec3 place;
         void main(){
           vec3 d=normalize(place);
           float cloudBand;
@@ -537,6 +589,14 @@
           float star=skyHash(floor(q));
           float starlight=step(.964,star)*exp(-102.*dot(f,f))*smoothstep(.12,.47,d.y);
           c+=vec3(.18,.25,.37)*starlight*(1.-cloudBand);
+          if(meteor>=0. && meteor<1. && d.z<-.65){
+            vec2 path=vec2(.41,-.138);
+            vec2 toStar=d.xy/(-d.z)-(vec2(-.36,.539)+path*meteor);
+            vec2 axis=normalize(path);
+            float tail=dot(toStar,axis),side=abs(dot(toStar,vec2(axis.y,-axis.x)));
+            float streak=exp(-side*770.-abs(tail)*(tail<0.?17.:460.));
+            c+=vec3(.69,.79,1.)*streak*sin(meteor*3.14159)*(1.-.48*cloudBand)*sqrt(hdrLights);
+          }
           if(dot(d,moonDirection)>.990){
             vec3 across=normalize(cross(vec3(0.,1.,0.),moonDirection));
             vec3 up=cross(moonDirection,across);
@@ -551,7 +611,7 @@
               float seas=.78*exp(-5.8*dot(west,west))+.62*exp(-8.2*dot(east,east));
               float rock=.18*skyNoise(lunar*5.+7.)+.08*skyNoise(lunar*17.-5.);
               float face=.79+rock-seas*.24+.09*sqrt(max(0.,1.-radius*radius));
-              c=mix(c,vec3(.85,.92,1.)*face,disc*(1.-cloudBand*.24));
+              c=mix(c,vec3(.85,.92,1.)*face*mix(1.,hdrLights,.8),disc*(1.-cloudBand*.24));
             }
           }
         gl_FragColor=vec4(c,1.);
@@ -565,6 +625,7 @@
     const {center:riverCenter,bankX}=riverShore;
     const shoreRandom=seedRandom();
     const shore=riverShore.create(T,waterLevel,shoreRandom);
+    const wildlife=createRiverWildlife(T,scene,reflected,shore,waterLevel,seedRandom());
     const hdrType=renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float')
       ? T.HalfFloatType:T.UnsignedByteType;
     // A reflected camera captures the actual lanterns and banks. The water samples
@@ -572,6 +633,7 @@
     const reflection=new T.WebGLRenderTarget(512,256,{
       minFilter:T.LinearFilter,magFilter:T.LinearFilter,type:hdrType
     });
+    const skyOnly={value:false};
     reflection.texture.encoding=T.LinearEncoding;
     const mirror=new T.PerspectiveCamera();mirror.layers.set(reflectionLayer);
     const reflectionMatrix=new T.Matrix4(), gaze=new T.Vector3();
@@ -622,9 +684,9 @@
     const water=new T.Mesh(new T.PlaneGeometry(1500,1500),new T.ShaderMaterial({
       transparent:true,
       extensions:{derivatives:true},
-      uniforms:{...photoUniforms,...horizonUniforms,reflectionPixel:{value:reflectionPixel},poolProjection:{value:poolMatrix},reflectedView:{value:reflection.texture},projection:{value:reflectionMatrix},time:nightTime,
-        riverBankProfile:{value:shore.profile},pileWakes:{value:pileWakes},wakeBounds:{value:wakeBounds},moonDirection,
-        boatWaterFrame,portraitLight:{value:0},navy:{value:color('#02060d')},
+      uniforms:{...photoUniforms,...horizonUniforms,skyOnly,reflectionPixel:{value:reflectionPixel},poolProjection:{value:poolMatrix},reflectedView:{value:reflection.texture},projection:{value:reflectionMatrix},time:nightTime,
+        riverBankProfile:{value:shore.profile},pileWakes:{value:pileWakes},wakeBounds:{value:wakeBounds},moonDirection,hdrLights,
+        boatWaterFrame,leafRings:{value:wildlife.rings},portraitLight:{value:0},navy:{value:color('#02060d')},
         submergedDepth:{value:submergedDepth},waterScreen,waterCamera},
       vertexShader:`uniform mat4 projection;varying vec4 reflected;varying vec3 world;
         void main(){vec4 p=modelMatrix*vec4(position,1.);world=p.xyz;reflected=projection*p;
@@ -635,8 +697,10 @@
         ${horizonFog}
         uniform mat4 poolProjection;
         uniform sampler2D reflectedView,pileWakes;
+        uniform bool skyOnly;
         uniform vec4 wakeBounds,boatWaterFrame;
-        uniform float time,portraitLight;
+        uniform vec3 leafRings[4];
+        uniform float time,portraitLight,hdrLights;
         uniform vec3 navy,moonDirection;
         uniform vec2 reflectionPixel;
         ${submergedDepth?`
@@ -722,6 +786,15 @@
           float lapping=(1.-smoothstep(1.06,1.82,boatEdge))*smoothstep(.86,1.06,boatEdge);
           float boatPhase=16.*(boatEdge-1.)-time*1.37+bend*.24;
           waveSlope+=.031*lapping*sin(boatPhase)*resolveWave(boatPhase)*gradientAtWater(boatEdge,p);
+          for(int i=0;i<4;i++){
+            float age=leafRings[i].z;
+            if(age<0.)break;
+            vec2 delta=p-leafRings[i].xy;
+            float radius=length(delta);
+            float crest=radius-.41*age;
+            float envelope=exp(-90.*crest*crest)*(1.-smoothstep(.4,2.4,age));
+            waveSlope+=.105*envelope*sin(crest*54.)*delta/max(.025,radius);
+          }
 
           float still=portraitLight*(1.-smoothstep(3.,13.,abs(p.x+2.)))*smoothstep(202.,208.,-p.y);
           vec2 uv=.5+.5*reflected.xy/reflected.w;
@@ -731,12 +804,18 @@
           // Keep the lantern core crisp between short vertical ripples.
           float streak=mix(.0034,.00087,pow(grazing,3.))*mix(.65,1.18,wind);
           vec2 blur=vec2(reflectionPixel.x*.25,max(reflectionPixel.y*.40,streak));
-          vec3 lights=reflectionTaps(uv+offset,blur);
+          vec3 normal=normalize(vec3(waveSlope.x,1.,waveSlope.y));
+          vec3 lights;
+          if(skyOnly){
+            float clouds;
+            lights=skyAtmosphere(reflect(-view,normal),clouds);
+          }else{
+            lights=reflectionTaps(uv+offset,blur);
+          }
           float warmLight=smoothstep(.035,.22,lights.r-lights.b);
           float facet=.43*midSlope+.43*crossSlope+.51*fineSlope+.34*capSlope;
           float shimmerMask=mix(.12,1.33,smoothstep(-.33,.54,facet));
           lights*=mix(1.,shimmerMask,warmLight*(1.-.84*still));
-          vec3 normal=normalize(vec3(waveSlope.x,1.,waveSlope.y));
           float noV=max(dot(normal,view),0.);
           float fresnel=.02+.98*pow(1.-noV,5.);
           vec3 skyHalfway=normalize(view+moonDirection);
@@ -744,7 +823,7 @@
           float roughness=mix(.031,.057,wind);
           float slopeSq=(1.-noH*noH)/(noH*noH);
           float moonGlint=exp(-slopeSq/(roughness*roughness));
-          vec3 skyGlints=vec3(.35,.54,.83)*moonGlint*.52*(1.-.86*still);
+          vec3 skyGlints=vec3(.35,.54,.83)*moonGlint*.52*(1.-.86*still)*hdrLights;
           vec3 silt=vec3(.0072,.0065,.0038);
           vec3 deepWater=mix(silt,navy,smoothstep(.016,.30,waterDepth));
           vec3 river=mix(deepWater,lights+skyGlints,fresnel);
@@ -838,7 +917,8 @@
     const frameOak=new T.MeshStandardMaterial({color:color('#62564c'),roughness:.73});
     const pictureMetal=new T.MeshStandardMaterial({color:color('#62503d'),roughness:.49,metalness:.38});
     const pictureBrass=new T.MeshStandardMaterial({color:color('#a68a58'),roughness:.42,metalness:.67});
-    const pictureBulb=new T.MeshBasicMaterial({color:color('#fff0c7'),toneMapped:false});
+    const bulbTint=color('#fff0c7');
+    const pictureBulb=new T.MeshBasicMaterial({color:bulbTint,toneMapped:false});
     const frameScrew=new T.MeshStandardMaterial({color:color('#494745'),roughness:.57,metalness:.55});
     const blockers=[];
     function blockWalking(x,z,width,depth){
@@ -947,6 +1027,7 @@
     function candlePaper(material,light={value:1}){
       material.onBeforeCompile=shader=>{
         shader.uniforms.paperLight=light;
+        shader.uniforms.hdrLights=hdrLights;
         shader.vertexShader='varying vec3 paperNormal,paperView;\n'+shader.vertexShader.replace(
           '#include <project_vertex>',
           `#include <project_vertex>
@@ -957,7 +1038,7 @@
            paperNormal=normalMatrix*shadeNormal;
            paperView=-mvPosition.xyz;`
         );
-        shader.fragmentShader='varying vec3 paperNormal,paperView;\nuniform float paperLight;\n'+shader.fragmentShader.replace(
+        shader.fragmentShader='varying vec3 paperNormal,paperView;\nuniform float paperLight,hdrLights;\n'+shader.fragmentShader.replace(
           '#include <color_fragment>',
           `float paperDensity=diffuseColor.g;
            #include <color_fragment>
@@ -976,6 +1057,7 @@
            vec3 radiance=amber*(.73+.25*transmission)
              +vec3(.43,.52,.31)*core*(.17+.83*pow(transmission,1.35))*hem;
            diffuseColor.rgb=radiance*tint*fibers*mix(1.,.42,ribs)*paperLight;
+           diffuseColor.rgb*=mix(1.,hdrLights,.48+.52*core*transmission);
            diffuseColor.a=.04;`
         );
       };
@@ -986,6 +1068,7 @@
       color:color('#37291e'),roughness:.74,emissive:color('#754019'),emissiveIntensity:.51
     });
     const flameMaterial=new T.ShaderMaterial({
+      uniforms:{hdrLights},
       transparent:true,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false,
       vertexShader:`varying vec2 flameUV;
         void main(){
@@ -994,7 +1077,7 @@
           flameCenter.xy+=position.xy*length(instanceMatrix[0].xyz);
           gl_Position=projectionMatrix*flameCenter;
         }`,
-      fragmentShader:`varying vec2 flameUV;
+      fragmentShader:`varying vec2 flameUV;uniform float hdrLights;
         void main(){
           float height=flameUV.y;
           float width=mix(.33,.10,smoothstep(.27,.94,height));
@@ -1002,7 +1085,7 @@
           float flameX=(flameUV.x-.48-bend)/width;
           float aura=exp(-2.4*flameX*flameX)*smoothstep(.02,.23,height)*(1.-smoothstep(.64,.98,height));
           vec3 heat=mix(vec3(1.25,.36,.035),vec3(1.36,1.01,.46),exp(-4.*flameX*flameX-5.*height));
-          gl_FragColor=vec4(heat,aura*.86);
+          gl_FragColor=vec4(heat*hdrLights,aura*.86);
           #include <encodings_fragment>
         }`
     });
@@ -1679,7 +1762,7 @@
     const lightHeight={value:600};
     const cloudHasShoreProfile=renderer.capabilities.vertexTextures;
     const cloudMaterial=new T.ShaderMaterial({
-      uniforms:{time:nightTime,viewportHeight:lightHeight,riverBankProfile:{value:shore.profile}},
+      uniforms:{time:nightTime,viewportHeight:lightHeight,riverBankProfile:{value:shore.profile},hdrLights},
       transparent:true,depthWrite:false,
       vertexShader:`${cloudHasShoreProfile?riverShore.waterShader:''}
         attribute vec3 lanternData;uniform float time,viewportHeight;varying float tint,visibility;
@@ -1696,13 +1779,13 @@
         gl_PointSize=clamp(lanternData.x*viewportHeight*projectionMatrix[1][1]/max(1.,-mv.z),1.7,22.);
         visibility*=1.-.82*smoothstep(17.,116.,-mv.z);
         tint=lanternData.z;}`,
-      fragmentShader:`varying float tint,visibility;void main(){
+      fragmentShader:`varying float tint,visibility;uniform float hdrLights;void main(){
         vec2 p=gl_PointCoord*2.-1.;float d=length(p*vec2(1.33,1.));
         float core=1.-smoothstep(.30,.53,d);
         float halo=exp(-8.0*d*d)*(1.-smoothstep(.55,.91,d));
         float base=smoothstep(-.15,.43,p.y);vec3 paper=mix(vec3(.92,.16,.023),vec3(1.,.87,.37),base);
         vec3 c=mix(vec3(.96,.25,.045),paper,core);
-        gl_FragColor=vec4(c*(.72+.28*tint),(core*.96+(1.-core)*halo*.43)*visibility);
+        gl_FragColor=vec4(c*(.72+.28*tint)*mix(1.,hdrLights,.64*core),(core*.96+(1.-core)*halo*.43)*visibility);
         #include <encodings_fragment>
         }`
     });
@@ -2392,6 +2475,54 @@
         scene.add(reflected(sign));
       }
     }
+    // The things she slept on, tucked under the photographs they came from.
+    const weave=painted(256,(ctx,n)=>{
+      const fibers=seedRandom();
+      ctx.fillStyle='#ece9e5';ctx.fillRect(0,0,n,n);
+      for(let i=0;i<n;i+=2){
+        ctx.fillStyle='rgba(99,82,61,'+(.06+fibers()*.16)+')';
+        ctx.fillRect(i,0,1,n);ctx.fillRect(0,i,n,1);
+      }
+    });
+    const fabric=tint=>new T.MeshStandardMaterial({color:color(tint),map:weave,bumpMap:weave,bumpScale:.002,roughness:.98});
+    const cotton=fabric('#fff2da'),sage=fabric('#9caa73'),terry=fabric('#5f5554'),fleece=fabric('#dfc6a6');
+    const pillow=new T.SphereGeometry(.5,48,32);
+    const filling=pillow.attributes.position;
+    const puff=v=>Math.sign(v)*Math.pow(2*Math.abs(v),.49)*.5;
+    for(let i=0;i<filling.count;i++){
+      const x=puff(filling.getX(i)),y=puff(filling.getY(i)),z=puff(filling.getZ(i));
+      const fold=1-.05*Math.cos(29*x+6*z)*Math.sin(z*17)*Math.abs(2*z)**4;
+      const seam=1-.025*Math.exp(-150*y*y);
+      filling.setXYZ(i,x*seam,y*fold*(1-.22*Math.exp(-16*(x*x+z*z))),z*seam);
+    }
+    pillow.computeVertexNormals();
+    const bolster=new T.TorusGeometry(.357,.143,16,56).rotateX(Math.PI/2);
+    function keepsake(id,side,px,z){
+      const x=px-side*.52;
+      blockWalking(x,z,.67,1.16);
+      batch(poolGeo,contact,x,.006,z,1.14,1,1.66);
+      for(const dx of [-.24,.24])for(const dz of [-.45,.45]){
+        batch(beam,uprightCedar,x+dx,.17,z+dz,.079,.34,.079);
+        batch(poolGeo,contact,x+dx,.008,z+dz,.26,1,.26);
+      }
+      batch(beam,lowerRail,x,.31,z,1.02,.089,.56,Math.PI/2);
+      batch(beam,crossTimber,x,.386,z,1.16,.062,.67,Math.PI/2);
+      batch(poolGeo,contact,x,.42,z,.67,1,1.15);
+      const angle=Math.PI/2+side*.04;
+      if(id===16){
+        batch(pillow,sage,x,.492,z,1.04,.18,.61,angle);
+        batch(pillow,cotton,x,.613,z+.02,.96,.19,.59,angle-.09);
+      }else if(id===8){
+        for(let i=0;i<3;i++){
+          batch(pillow,terry,x,.448+i*.052,z+.009*i,.76,.076,.51,angle+.014*i);
+        }
+        for(const offset of [.273,.295])batch(trim,fleece,x,.589,z+offset,.009,.004,.417,angle);
+      }else{
+        batch(pillow,terry,x,.477,z,.85,.145,.60,angle);
+        batch(bolster,fleece,x,.574,z,.92,.73,.68,angle);
+        batch(pillow,cotton,x,.526,z,.54,.084,.36,angle);
+      }
+    }
     rooms.forEach((room,r)=>{
       const {x,z,width:w,depth:d}=room,h=galleryHeights[r];
       const wallReach=w/2-pavilionInset,entryReach=d/2-pavilionInset;
@@ -2478,6 +2609,7 @@
         const angle=-side*Math.PI/2,[,,aw,ah]=atlas.regions[id];
         const ph=Math.min(1.72,2.48*ah/aw),pw=ph*aw/ah,mid=1.86;
         const backingX=px+.14*side;
+        if(id===16 || id===8 || id===13)keepsake(id,side,px,pz);
         batch(beam,darkTimber,backingX,mid,pz,pw+.42,ph+.42,.16,angle);
         for(const [profile,material,miter] of [[oakProfile,frameOak,.0018],[paperProfile,linen,0]]){
           const border=new T.Mesh(frameBorder(pw,ph,profile,miter),material);
@@ -2833,6 +2965,27 @@
       scene.add(reflected(new T.Mesh(geo,material)));
     }
     deck(end[0],end[1],landingWidth,landingDepth,.34);
+    // Leave the center of the landing clear for the approach and the reflection.
+    const benchX=ex-1.83,benchZ=ez-.82;
+    blockWalking(benchX,benchZ,1.76,.62);
+    batch(poolGeo,contact,benchX,.006,benchZ,2.34,1,1.17);
+    for(const side of [-1,1]){
+      const x=benchX+side*.71;
+      for(const dz of [-.205,.205]){
+        const height=dz>0?.954:.412;
+        batch(beam,uprightCedar,x,height/2,benchZ+dz,.091,height,.09);
+        batch(beam,railFoot,x,.038,benchZ+dz,.102,.076,.102);
+        batch(poolGeo,contact,x,.008,benchZ+dz,.32,1,.32);
+      }
+      batch(beam,lowerRail,x,.362,benchZ,.092,.09,.56);
+      batch(beam,railCap,x,.967,benchZ+.205,.112,.028,.111);
+    }
+    batch(beam,crossTimber,benchX,.19,benchZ,1.47,.088,.067);
+    for(let i=0;i<4;i++)batch(beam,crossTimber,benchX,.433,benchZ-.239+i*.111,1.76,.054,.103);
+    for(const y of [.687,.854]){
+      batch(beam,crossTimber,benchX,y,benchZ+.134,1.76,.145,.055);
+      for(const side of [-1,1])carpenterPeg(benchX+side*.71,y,benchZ+.106,-1,.026);
+    }
     for(const side of [-1,1]){
       batch(cube,stone,end[0]+side*3.14,.18,end[1],.25,.55,4.6);
       blockWalking(end[0]+side*3.14,end[1],.25,4.6);
@@ -3185,7 +3338,7 @@
         pictureGlass.uniformsNeedUpdate=true;
       };
     }
-    const architectureMaterials=[stone,edge,bronze,plinth,linen,frameOak,photoMat,pictureMetal,pictureBrass,frameScrew,timber,blueTiles,
+    const architectureMaterials=[cotton,sage,terry,fleece,stone,edge,bronze,plinth,linen,frameOak,photoMat,pictureMetal,pictureBrass,frameScrew,timber,blueTiles,
       cedar,uprightCedar,crossTimber,rafterTimber,slatWood,gateWood,gateLedge,timberSocket,ironPeg,postBand,lanternIron,walkwayTrim,headerPlank,
       railWood,lowerRail,railFoot,railCap,plaster,darkTimber,mortar,boatPaint,boatInside,boatWood,boatPaddle,ropeMaterial];
     if(supportsShadows)shadowValues=riverShadows.uniforms(T,rooms,shadowLamps,moonDirection.value);
@@ -3193,7 +3346,7 @@
     function architectureBoxes(){
       const boxes=bounceBoxes.slice();
       for(const {geometry,material,matrices} of batches.values()){
-        if(!architectureMaterials.includes(material) || geometry.type==='TorusGeometry' || material===gateWood || material===lanternIron
+        if(!architectureMaterials.includes(material) || geometry.type==='TorusGeometry' || geometry===pillow || material===gateWood || material===lanternIron
           || geometry===pegGeometry || (material===railFoot && geometry===handrailGeometry))continue;
         for(const matrix of matrices)boxes.push({material,matrix});
       }
@@ -3239,8 +3392,6 @@
     }
     function updateReleasedLantern(dt,visibility){
       if(releaseAge===null)return;
-      const settledAge=releaseDuration+portraitRippleDuration;
-      releaseAge=reduced.matches?settledAge:Math.min(settledAge,releaseAge+dt);
       const progress=Math.min(1,releaseAge/releaseDuration);
       const arrivalTime=T.MathUtils.clamp((releaseAge-releaseDuration)/arrivalGlowDuration,0,1);
       const pulse=Math.sin(arrivalTime*Math.PI)**2;
@@ -3265,6 +3416,7 @@
     }
     function updateLanterns(time,benchmark=false){
       nightTime.value=reduced.matches && !benchmark?0:time;
+      wildlife.update(time,camera.position,reduced.matches);
       const t=nightTime.value;
       const breeze=shore.lanternDrift;
       bankLanterns.forEach(({x,y,z,size,phase,speed},i)=>{
@@ -3366,6 +3518,12 @@
     const starts=lights.map(()=>({x:rand()*9-4.5,y:rand()*1.2,z:rand()*3-1.5}));
     let coloredHalos=false;
     function showFinale(t,dt=0){
+      meteor.value=reduced.matches?-1:(t-13.1)/1.6;
+      if(releaseAge!==null && releaseAge<releaseDuration+tributeEnd){
+        releaseAge+=dt;
+        if(reduced.matches)releaseAge=Math.max(releaseAge,releaseDuration);
+        lanternArrival(releaseAge-releaseDuration,canReleaseLantern());
+      }
       water.material.uniforms.portraitLight.value=T.MathUtils.smoothstep(t,0,2)*(1-T.MathUtils.smoothstep(t,8.5,12.5));
       formation.visible=t>=5.5;
       if(!formation.visible){
@@ -3414,6 +3572,7 @@
     const poolHit=new T.Vector3();
     const canvas=renderer.domElement;
     canvas.setAttribute('aria-hidden','true');view.appendChild(canvas);
+    const hdr=createRiverHDR(canvas,hdrType===T.HalfFloatType);
     // The opaque lanterns mark their pixels in alpha. Keeping capture and bloom
     // in linear light lets the lanterns glow while photos and moonlight stay sharp.
     const gl=renderer.getContext();
@@ -3439,14 +3598,16 @@
     }
     const bloomThreshold=hdrType===T.HalfFloatType?.88:.64;
     const prefilter=screenMaterial({
-      image:{value:film.texture},pixel:{value:new T.Vector2()},threshold:{value:bloomThreshold}
-    },`uniform sampler2D image;uniform vec2 pixel;uniform float threshold;
+      image:{value:film.texture},pixel:{value:new T.Vector2()},threshold:{value:bloomThreshold},hdrLights
+    },`uniform sampler2D image;uniform vec2 pixel;uniform float threshold,hdrLights;
         varying vec2 screenUV;
         vec3 emitter(vec2 uv){
           vec4 sampleColor=texture2D(image,uv);
           float emission=1.-smoothstep(.22,.90,sampleColor.a);
           float peak=max(sampleColor.r,max(sampleColor.g,sampleColor.b));
-          return sampleColor.rgb*emission*smoothstep(threshold,threshold+.32,peak);
+          // Let cores brighten faster than their soft halo to retain paper detail.
+          float haloGain=inversesqrt(hdrLights);
+          return sampleColor.rgb*haloGain*emission*smoothstep(threshold,threshold+.32,peak*haloGain);
         }
         void main(){
           vec2 tap=pixel*1.4;
@@ -3467,8 +3628,11 @@
         }`);
     const combine=screenMaterial({
       image:{value:film.texture},bloom:{value:glowWide.texture},
+      exposure:{value:1},extended:{value:false},
       pixel:prefilter.uniforms.pixel,edgeBlend:{value:samples ? .74 : 1}
     },`uniform sampler2D image,bloom;uniform vec2 pixel;uniform float edgeBlend;
+        uniform float exposure;
+        uniform bool extended;
         varying vec2 screenUV;
         float filmNoise(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
         float perceptualLuma(vec3 color){
@@ -3496,16 +3660,24 @@
           return mix(center,filtered,edgeBlend);
         }
         void main(){
-          vec3 frame=antiAliasedScene(screenUV);
-          vec3 glow=texture2D(bloom,screenUV).rgb;
-          // Other surfaces have already passed through ACES. Roll off the
-          // remaining HDR paper highlights gently before display encoding.
-          float heat=max(frame.r,max(frame.g,frame.b));
-          vec3 paper=frame/max(1.,heat);
-          paper=mix(paper,vec3(1.,.92,.73),.28*smoothstep(1.,2.05,heat));
-          vec3 color=mix(frame,paper,smoothstep(.96,1.35,heat)) + glow*.52;
-          gl_FragColor=vec4(clamp(color,0.,1.),1.);
+          vec3 frame=antiAliasedScene(screenUV)*exposure;
+          vec3 glow=texture2D(bloom,screenUV).rgb*exposure;
+          vec3 color;
+          if(extended){
+            color=frame+glow*.52;
+            // Preserve hue and roll only the strongest peaks toward 8x white.
+            float peak=max(color.r,max(color.g,color.b));
+            if(peak>5.)color*=(8.-3.*exp((5.-peak)/3.))/peak;
+          }else{
+            float heat=max(frame.r,max(frame.g,frame.b));
+            vec3 paper=frame/max(1.,heat);
+            paper=mix(paper,vec3(1.,.92,.73),.28*smoothstep(1.,2.05,heat));
+            color=mix(frame,paper,smoothstep(.96,1.35,heat)) + glow*.52;
+          }
+          gl_FragColor=vec4(clamp(color,0.,extended?8.:1.),1.);
           #include <encodings_fragment>
+          // The WebGPU presentation shader reverses this 5:1 packing above .6.
+          if(extended)gl_FragColor.rgb-=.8*max(gl_FragColor.rgb-.6,vec3(0.));
           float noise=filmNoise(gl_FragCoord.xy)-filmNoise(gl_FragCoord.yx+31.37);
           gl_FragColor.rgb=clamp(gl_FragColor.rgb+noise/255.,0.,1.);
         }`);
@@ -3674,7 +3846,7 @@
         renderer.clippingPlanes=clips;
       }
     }
-    function drawWithBloom(){
+    function drawWithBloom(capture=false){
       lightHeight.value=film.height;
       renderer.setRenderTarget(film);
       renderer.render(scene,camera);
@@ -3685,7 +3857,12 @@
       soften.uniforms.image.value=glowTemp.texture;
       soften.uniforms.axis.value.set(0,1.64/glowTemp.height);
       drawPass(soften,glowWide);
+      combine.uniforms.extended.value=hdr.active && !capture;
       drawPass(combine,null);
+      if(combine.uniforms.extended.value && !hdr.present()){
+        combine.uniforms.extended.value=false;
+        drawPass(combine,null);
+      }
     }
     const lanternPool=new T.Vector3();
     function lanternFootprint(lamp){
@@ -3702,10 +3879,21 @@
       const height=Math.max(0,Math.min(1,y+ry)-Math.max(-1,y-ry));
       return width*height;
     }
-    function prepareFrame(){
+    function prepareFrame(capture=false){
+      hdrLights.value=capture?1:hdr.lightGain;
+      pictureBulb.color.copy(bulbTint).multiplyScalar(Math.sqrt(hdrLights.value));
       camera.updateMatrixWorld();
       detailShore(camera.position);
-      if(giUniforms?.riverGIEnabled.value)giEffect.update(nightTime.value);
+      if(giUniforms?.riverGIEnabled.value){
+        try{
+          giEffect.update(nightTime.value);
+        }catch(error){
+          if(gl.isContextLost())throw error;
+          console.warn('Indirect lighting failed. Continuing with direct light.',error);
+          renderer.setRenderTarget(null);
+          setGI(false,false);
+        }
+      }
       if(movingActive){
         const nearby=movingEnabled?movingLanterns.map(lamp=>{
           const distance=camera.position.distanceTo(lamp.movingPath.center);
@@ -3747,27 +3935,35 @@
       return true;
     }
     function drawReflection(){
-      lightHeight.value=reflection.height;
-      renderer.setRenderTarget(reflection);
-      if(!updateReflectionCamera()){
-        renderer.clear();
-        return;
-      }
-      // Keep the same light count and shader variants in both passes while
-      // preserving the reflection's existing light levels.
-      for(const light of sceneLights)light.intensity=0;
+      if(skyOnly.value)return;
       try{
+        lightHeight.value=reflection.height;
+        renderer.setRenderTarget(reflection);
+        if(!updateReflectionCamera()){
+          renderer.clear();
+          return;
+        }
+        // Preserve the main view's light count and shader variants in the mirror.
+        for(const light of sceneLights)light.intensity=0;
         renderer.render(scene,mirror);
+      }catch(error){
+        if(gl.isContextLost())throw error;
+        console.warn('Water reflections failed. Continuing with the reflected sky.',error);
+        renderer.setRenderTarget(null);
+        skyOnly.value=true;
+        water.material.uniforms.reflectedView.value=null;
+        reflection.dispose();
+        if(!opening)display.notify('Using simpler water reflections.');
       }finally{
         sceneLights.forEach((light,i)=>{light.intensity=lightLevels[i]});
       }
     }
-    function draw(){
+    function draw(capture=false){
       if(!ready)return;
-      prepareFrame();
+      prepareFrame(capture);
       drawReflection();
       drawSubmergedDepth();
-      drawWithBloom();
+      drawWithBloom(capture);
     }
     const preparedShaders=new Set();
     const shaderScene=new T.Scene();
@@ -3800,7 +3996,7 @@
       });
       const pending=[...objects];
       if(!pending.length)return;
-      setLoadingStage('Preparing graphics shaders…','Compiling the materials visible at the entrance.');
+      setLoadingStage('Preparing graphics shaders…','Compiling the materials visible from your starting point.');
       setShaderProgress(0,pending.length);
       let prepared=0;
       while(prepared<pending.length){
@@ -3823,13 +4019,22 @@
       }
       await nextGardenFrame(signal);
     }
-    function resize(redraw=true){
+    const maxDimension=Math.min(renderer.capabilities.maxTextureSize,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+    function resize(redraw=true,capture=false){
       const w=view.clientWidth,h=view.clientHeight;
       if(!w||!h)return;
       poolView.fov=Math.min(27,48*w/h);
       poolView.updateProjectionMatrix();
       poolMatrix.multiplyMatrices(poolView.projectionMatrix,poolView.matrixWorldInverse);
-      renderer.setSize(w,h,false);
+      const base=Math.min(devicePixelRatio,1.6);
+      const requested=base*scaleControl.valueAsNumber/100;
+      const longest=Math.max(w,h);
+      // Limit the multisampled color/depth buffers, especially on phones.
+      const budget=touchInput.matches?3600000:8400000;
+      const ratio=Math.min(maxDimension/longest,Math.sqrt(budget/(w*h)),
+        capture?Math.max(requested,(touchInput.matches?2048:3840)/longest):requested);
+      renderer.setDrawingBufferSize(w,h,ratio);
+      if(!capture)resolutionLabel.textContent=canvas.width+' × '+canvas.height+(ratio<requested-.001?' · limited':'');
       film.setSize(canvas.width,canvas.height);
       if(submergedBuffer){
         const scale=Math.min(1,1600/Math.max(film.width,film.height));
@@ -3841,13 +4046,60 @@
       glowNear.setSize(bloomWidth,bloomHeight);
       glowTemp.setSize(bloomWidth,bloomHeight);
       glowWide.setSize(bloomWidth,bloomHeight);
-      const scale=Math.min(.75,1440/w);
+      const scale=Math.min(.75*ratio,1440/longest);
       reflection.setSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
       reflectionPixel.set(1/reflection.width,1/reflection.height);
       camera.aspect=w/h;camera.updateProjectionMatrix();
-      if(redraw)draw();
+      if(redraw)draw(capture);
     }
     new ResizeObserver(()=>resize(!opening)).observe(view);
+    function captureScene(){
+      if(opening || viewer.open || !fallback.hidden || captureButton.disabled)return;
+      if(settingsPanel.contains(document.activeElement))view.focus({preventScroll:true});
+      captureButton.disabled=true;
+      setSettingsOpen(false);
+      try{
+        // Snapshot the canvas in the same task as the draw, before WebGL clears it.
+        resize(true,true);
+        const dimensions=canvas.width+' × '+canvas.height;
+        canvas.toBlob(blob=>{
+          captureButton.disabled=false;
+          if(!blob){display.notify('Couldn’t create the screenshot.');return}
+          const link=document.createElement('a');
+          link.href=URL.createObjectURL(blob);
+          link.download='Lantern River '+new Date().toISOString().slice(0,19).replaceAll(':','-')+'.png';
+          link.click();
+          setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+          display.notify('Screenshot · '+dimensions);
+        },'image/png');
+      }catch(error){
+        console.warn('Screenshot failed',error);
+        captureButton.disabled=false;
+        display.notify('Couldn’t create the screenshot.');
+      }finally{
+        resize();
+        resetFPS();
+      }
+    }
+    captureButton.hidden=false;
+    captureButton.addEventListener('click',captureScene);
+    function adjustDisplay(){
+      const ev=exposureControl.valueAsNumber;
+      combine.uniforms.exposure.value=2**ev;
+      for(const control of [exposureControl,scaleControl]){
+        const label=control===scaleControl?control.value+'%':(ev>0?'+':'')+ev+' EV';
+        control.parentElement.querySelector('output').value=label;
+        control.setAttribute('aria-valuetext',label);
+      }
+    }
+    for(const control of [exposureControl,scaleControl]){
+      control.parentElement.hidden=false;
+      control.addEventListener('input',adjustDisplay);
+      control.addEventListener('change',()=>{
+        if(control===scaleControl)resize();
+        saveGraphics(graphicsSettings());
+      });
+    }
     function setViewDistance(distance){
       distanceControl.value=String(Number.isFinite(distance)?distance:defaultViewDistance);
       camera.far=distanceControl.valueAsNumber;
@@ -3857,9 +4109,25 @@
     }
     function graphicsSettings(){
       return {shadows:shadowValues?.riverShadowMode.value ?? 0,moving:movingEnabled,
+        frameCap:frameCaps[capControl.valueAsNumber],
+        exposure:exposureControl.valueAsNumber,renderScale:scaleControl.valueAsNumber,
         gi:Boolean(giUniforms?.riverGIEnabled.value),viewDistance:camera.far,
         grassDensity:grassControl.valueAsNumber*grassDensityScale,grassDensityScale};
     }
+    function setFrameCap(fps){
+      capControl.value=Math.max(0,frameCaps.indexOf(fps));
+      const limit=frameCaps[capControl.valueAsNumber];
+      const label=limit?limit+' FPS':'Off';
+      capControl.parentElement.querySelector('output').value=label;
+      capControl.setAttribute('aria-valuetext',label);
+      frameInterval=limit?1000/limit:0;
+      resetFPS();
+    }
+    capControl.parentElement.hidden=false;
+    capControl.addEventListener('input',()=>{
+      setFrameCap(frameCaps[capControl.valueAsNumber]);
+      saveGraphics(graphicsSettings());
+    });
     function setGrassSetting(density){
       grassControl.value=String(Number.isFinite(density)?density:defaultGrassDensity);
       const label=grassControl.value+'%';
@@ -3880,6 +4148,11 @@
       resetFPS();
     });
     async function applyStartupGraphics(settings,signal){
+      setFrameCap(settings.frameCap);
+      exposureControl.value=Number.isFinite(settings.exposure)?settings.exposure:0;
+      scaleControl.value=Number.isFinite(settings.renderScale)?settings.renderScale:100;
+      adjustDisplay();
+      if(scaleControl.valueAsNumber!==100)resize(false);
       setViewDistance(settings.viewDistance);
       // Earlier automatic settings saved 100 at the original density scale.
       const oldDefault=settings.grassDensityScale===undefined && settings.grassDensity===100;
@@ -4044,7 +4317,8 @@
     let guidePoints=[],guideTarget=0,guideRunning=false,guideLookTime=0,arrival=null;
     const flightStart=new T.Vector3();
     let guideTurnRate=0,guideMoveTime=0;
-    const photoHold=5;
+    let cinematic=false,seat=null;
+    const benchView=new T.Vector3(benchX,1.16,benchZ-.08);
     let untilStep=.52;
     function footfalls(oldX,oldZ){
       const p=camera.position;
@@ -4060,9 +4334,40 @@
       return elapsed>=releaseControlsAt && !arrival && !flying &&
         Math.abs(x-ex)<landingWidth/2 && Math.abs(z-ez)<=landingDepth/2;
     }
-    function updateReleaseButton(){
-      const hidden=lanternReleased || !canReleaseLantern();
-      if(releaseButton.hidden!==hidden)releaseButton.hidden=hidden;
+    function updateDockActions(){
+      const hidden=!canReleaseLantern() || seat!==null;
+      const hideRelease=lanternReleased || hidden;
+      if(releaseButton.hidden!==hideRelease)releaseButton.hidden=hideRelease;
+      if(sitButton.hidden!==hidden)sitButton.hidden=hidden;
+    }
+    function sit(){
+      if(seat || !canReleaseLantern())return;
+      seat={position:camera.position.clone(),yaw,pitch,time:0};
+      stopGuide();cancelLook();resetStick();held.clear();fastWalk=false;
+      setSettingsOpen(false);
+      topPanel.inert=walkPanel.inert=true;
+      standButton.hidden=false;
+      dialog.classList.add('garden-seated');
+      view.focus({preventScroll:true});
+    }
+    function frameSeat(dt){
+      seat.time+=dt;
+      const t=reduced.matches?1:T.MathUtils.smootherstep(seat.time,0,1.9);
+      camera.position.lerpVectors(seat.position,benchView,t);
+      const towardPortrait=Math.atan2(benchX-ex,benchView.z-formation.position.z);
+      yaw=seat.yaw+shortest(towardPortrait-seat.yaw)*t;
+      pitch=T.MathUtils.lerp(seat.pitch,.066,t);
+    }
+    function stand(){
+      if(!seat)return;
+      camera.position.copy(seat.position);
+      yaw=seat.yaw;pitch=seat.pitch;seat=null;
+      dialog.classList.remove('garden-seated');
+      standButton.hidden=true;
+      topPanel.inert=walkPanel.inert=false;
+      updateDockActions();
+      display.wake();
+      if(dialog.open)view.focus({preventScroll:true});
     }
     function releaseLantern(){
       if(releaseAge!==null || !canReleaseLantern())return false;
@@ -4077,7 +4382,7 @@
       held.clear();fastWalk=false;
       resetStick();cancelLook();
       walkPanel.inert=true;
-      updateReleaseButton();
+      updateDockActions();
       view.focus({preventScroll:true});
       showFinale(0);
     }
@@ -4087,28 +4392,34 @@
       yaw=arrival.yaw+shortest(-arrival.yaw)*ease;
       const waterPitch=poolView.rotation.x;
       const lift=reduced.matches?Number(elapsed>=10):T.MathUtils.smoothstep(elapsed,5.5,12.5);
-      const horizonPitch=Math.atan2(waterLevel-poolView.position.y,poolView.position.z-formation.position.z);
-      pitch=T.MathUtils.lerp(arrival.pitch,T.MathUtils.lerp(waterPitch,horizonPitch,lift),ease);
-      farewell.hidden=elapsed<12.5 || elapsed>=releaseControlsAt;
+      // Leave room for the portrait to rise clear of the title after the controls return.
+      pitch=T.MathUtils.lerp(arrival.pitch,T.MathUtils.lerp(waterPitch,.05,lift),ease);
       if(elapsed>=releaseControlsAt){
+        display.wake();
         arrival=null;
         walkPanel.inert=false;
       }
     }
     function setGuide(running){
       guideRunning=running;
+      dialog.classList.toggle('garden-guided',running);
+      dialog.classList.toggle('garden-paused',!running && guidePoints.length>0);
+      dialog.classList.remove('garden-reading');
+      display.wake();
       guideTurnRate=0;guideMoveTime=0;
       const atOverlook=elapsed>=0 && Math.hypot(camera.position.x-ex,camera.position.z-ez)<4;
       guide.textContent=running?'Pause walk':guidePoints.length?'Resume walk':atOverlook?'Watch again':'Follow the river';
       guide.setAttribute('aria-pressed',String(running));
     }
     function stopGuide(){
+      cinematic=false;
       guidePoints=[];guideTarget=0;guideLookTime=0;
       setGuide(false);
     }
-    function follow(){
-      if(arrival || drag || flying)return;
+    function follow(guided=false){
+      if(arrival || drag || flying || seat)return;
       if(guidePoints.length){setGuide(!guideRunning);return}
+      cinematic=guided;
       const p=camera.position,room=riverWalk.roomAt(p.x,p.z);
       if(elapsed>=0 && Math.hypot(p.x-ex,p.z-ez)<4){
         beginFarewell();return;
@@ -4122,7 +4433,7 @@
           if(station.room!==gallery || station.z>fromZ)return;
           const print=portraits[photo].position;
           const frameWidth=station.width+.42;
-          const distance=T.MathUtils.clamp(frameWidth/(1.8*halfView),Math.abs(station.x-print.x),gallery.width-1.65);
+          const distance=T.MathUtils.clamp(frameWidth/(1.8*halfView),Math.abs(station.x-print.x),gallery.width-2);
           guidePoints.push({x:print.x+Math.sin(station.angle)*distance,z:station.z,photo});
         });
       }
@@ -4155,8 +4466,9 @@
     function turnGuide(heading,tilt,dt){
       const error=shortest(heading-yaw);
       // Keep angular speed continuous when the next turn changes direction.
-      const desiredRate=T.MathUtils.clamp(error*3,-1.18,1.18);
-      const maxChange=3.2*dt;
+      const limit=cinematic?.84:1.18;
+      const desiredRate=T.MathUtils.clamp(error*3,-limit,limit);
+      const maxChange=(cinematic?2.2:3.2)*dt;
       const nextRate=guideTurnRate+T.MathUtils.clamp(desiredRate-guideTurnRate,-maxChange,maxChange);
       yaw+=(guideTurnRate+nextRate)*.5*dt;
       guideTurnRate=nextRate;
@@ -4189,7 +4501,7 @@
         guideMoveTime+=dt;
         const leaving=.24+.76*T.MathUtils.smoothstep(guideMoveTime,0,1.1);
         const approaching=print ? .24+.76*T.MathUtils.smoothstep(d,0,1.65) : 1;
-        const speed=3*(fastWalk?2.2:1)*Math.min(leaving,approaching);
+        const speed=(cinematic?2:3)*(fastWalk?2.2:1)*Math.min(leaving,approaching);
         const step=Math.min(1,speed*dt/d);
         walk(dx*step,dz*step);
         if(print || Math.hypot(x-p.x,z-p.z)>.001)return;
@@ -4198,7 +4510,7 @@
         if(Math.abs(shortest(heading-yaw))>.012 || Math.abs(guideTurnRate)>.06 || Math.abs(pitch-tilt)>.015)return;
         if(current!==photo || enlarge.hidden)select(photo);
         guideLookTime+=dt;
-        if(guideLookTime<photoHold)return;
+        if(guideLookTime<(cinematic?8:5))return;
         guideMoveTime=0;
       }
       guideLookTime=0;
@@ -4217,19 +4529,46 @@
         const [x,z]=trail[0];camera.position.set(x,1.62,z-.65);yaw=0;pitch=-.035;
         current=finalIndex;pathCaption('The long boardwalk','Follow the lanterns downstream');
       }else if(index===finalIndex){
-        camera.position.set(ex,1.62,ez-1.4);yaw=0;pitch=-.46;select(index);
+        camera.position.copy(poolView.position);yaw=0;pitch=.05;select(index);
       }else if(reset && index===0){
-        camera.position.set(arrivalDock[0]+.54,1.62,arrivalDock[1]-.35);
-        yaw=-.15;pitch=-.083;current=index;
+        const guidedEntrance=location.hash==='#guided';
+        camera.position.set(arrivalDock[0]+(guidedEntrance?0:.54),1.62,arrivalDock[1]-.35);
+        yaw=guidedEntrance?0:-.15;pitch=guidedEntrance?.015:-.083;current=index;
         pathCaption('Riverside gallery',rooms[0].name);
       }else{
         const stop=stations[index];
         camera.position.set(stop.x,1.62,stop.z);
         yaw=stop.angle;pitch=.055;select(index);
       }
-      updateReleaseButton();
+      updateDockActions();
       stopGuide();updatePathMemories(0);camera.rotation.set(pitch,yaw,0,'YXZ');
       if(redraw)draw();
+    }
+    function remember(){
+      if(flying || opening || !fallback.hidden)return;
+      const {x,z}=seat?.position || camera.position;
+      if(z>arrivalDock[1]-1 || !canWalk(x,z))return;
+      const point={x,z,yaw:seat?.yaw ?? yaw,pitch:seat?.pitch ?? pitch,settled:elapsed>=releaseControlsAt};
+      try{
+        localStorage.setItem(locationKey,JSON.stringify(point));
+        resumeLink.hidden=false;
+      }catch{}
+    }
+    function resume(){
+      const point=savedPosition();
+      if(!point || !canWalk(point.x,point.z))return;
+      camera.position.set(point.x,1.62,point.z);
+      yaw=shortest(point.yaw);
+      pitch=T.MathUtils.clamp(point.pitch,-1.4,1.1);
+      if(point.settled && point.z<=overlookEntranceZ){
+        elapsed=32;
+        showFinale(elapsed);
+      }
+      camera.rotation.set(pitch,yaw,0,'YXZ');
+      updateLocation(camera.position);
+      updateDockActions();
+      updatePathMemories(0);
+      setGuide(false);
     }
     function setFlight(enable){
       if(arrival)return false;
@@ -4247,7 +4586,7 @@
       flyButton.textContent=flying?'Fly mode on':'Fly mode off';
       dialog.classList.toggle('garden-flying',flying);
       updateDirections();
-      updateReleaseButton();
+      updateDockActions();
       if(flying)pathCaption('Free exploration','Fly mode');
       return true;
     }
@@ -4327,7 +4666,8 @@
     }
     function update(dt,time){
       const p=camera.position;
-      if(!arrival){
+      if(seat)frameSeat(dt);
+      else if(!arrival){
         const walkDt=Math.min(.18,dt);
         if((held.size || stickPointer!==null) && guidePoints.length)stopGuide();
         if(guideRunning)advanceGuide(walkDt);
@@ -4342,7 +4682,10 @@
       }
       updatePathMemories(Math.min(.18,dt));
       if(!flying && !guideLookTime)updateLocation(p);
-      updateReleaseButton();
+      const reading=guideRunning && guideLookTime>.15;
+      if(dialog.classList.contains('garden-reading')!==reading)dialog.classList.toggle('garden-reading',reading);
+      ambience.listen(p,yaw,!flying && Boolean(riverWalk.roomAt(p.x,p.z)));
+      updateDockActions();
       camera.rotation.set(pitch,yaw,0,'YXZ');updateLanterns(time);updateRowboat(nightTime.value);
       draw();
     }
@@ -4365,8 +4708,11 @@
       if(id!==undefined && canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
       updatePhotoCursor();
     }
-    guide.addEventListener('click',follow);
+    guide.addEventListener('click',()=>follow());
+    sitButton.addEventListener('click',sit);
+    standButton.addEventListener('click',stand);
     canvas.addEventListener('pointerdown',e=>{
+      if(seat){stand();return}
       if(arrival || drag || e.button!==0)return;
       if(guidePoints.length)stopGuide();
       view.focus({preventScroll:true});
@@ -4413,7 +4759,7 @@
     });
     updateRowboat(0);updateLanterns(0);resize(false);
     ready=true;
-    return {go,update,resize,cancelLook,setFlight,releaseLantern,step(action){
+    return {go,update,resize,cancelLook,setFlight,releaseLantern,stand,follow,remember,step(action){
       if(arrival)return;
       if(guidePoints.length)stopGuide();
       if(flying && (action==='ascend' || action==='descend')){
@@ -4422,18 +4768,24 @@
       }
       move(0,action==='forward'?1:action==='back'?-1:0,action==='left'?1:action==='right'?-1:0,.17);
     },initialiseGraphics,async resetScene(signal){
+      // Retry the full reflection on a new visit, without changing saved settings.
+      skyOnly.value=false;
+      water.material.uniforms.reflectedView.value=reflection.texture;
       updateLanterns(0);updateRowboat(nightTime.value);go(0,true,false);
+      if(location.hash==='#resume')resume();
       await prepareVisibleShaders(signal);
-      await paintLoadingStage('Preparing water reflections…','Drawing the reflected scene over the river.',signal);
+      setLoadingStage('Updating the scene…','Preparing the shoreline, lighting and shadows.');
       prepareFrame();
+      await paintLoadingStage('Preparing water reflections…','Drawing the reflected scene over the river.',signal);
       drawReflection();
       if(submergedBuffer && camera.position.y>waterLevel){
         await paintLoadingStage('Preparing shallow water…','Rendering the riverbed depth around the banks and pilings.',signal);
         drawSubmergedDepth();
       }
-      await paintLoadingStage('Drawing the first view…','Uploading scene assets and rendering the entrance.',signal);
+      await paintLoadingStage('Drawing the first view…','Uploading scene assets and rendering your starting view.',signal);
       drawWithBloom();
       await waitForGraphicsFrame(signal);
+      if(skyOnly.value)display.notify('Using simpler water reflections.');
     }};
   }
 
@@ -4442,7 +4794,7 @@
     resetStick();garden?.cancelLook();resetFPS();
   }
   function resetFPS(){
-    fpsFrom=fpsFrames=0;
+    fpsFrom=fpsFrames=nextFrameTime=0;
     fpsLabel.hidden=true;
   }
   function countFPS(now){
@@ -4462,11 +4814,21 @@
   function animate(now){
     frame=0;
     if(!dialog.open || document.hidden || !garden || !fallback.hidden)return;
-    if(!viewer.open){
+    if(viewer.open){
+      if(fpsFrom)resetFPS();
+      previousTime=0;
+    }else if(now+.25>=nextFrameTime){
+      // Carry fractional refresh intervals forward (e.g. 60 FPS on 165 Hz).
+      // After a stall, start fresh instead of rendering a burst of catch-up frames.
+      if(frameInterval){
+        if(!nextFrameTime || now-nextFrameTime>=frameInterval)nextFrameTime=now;
+        nextFrameTime+=frameInterval;
+      }
       garden.update(previousTime?(now-previousTime)/1000:0,now/1000);
       countFPS(now);
-    }else if(fpsFrom)resetFPS();
-    previousTime=now;frame=requestAnimationFrame(animate);
+      previousTime=now;
+    }
+    frame=requestAnimationFrame(animate);
   }
   function startFrames(){
     if(!frame && !opening && garden && dialog.open && !document.hidden && fallback.hidden)frame=requestAnimationFrame(animate);
@@ -4480,6 +4842,12 @@
       /photo atlas unavailable/i.test(message)?'The 3D photo atlas couldn’t load.':
       stage?'The 3D walk stopped while '+stage+'.':'The 3D walk stopped rendering.';
     opening?.abort();
+    garden?.stand();
+    sitButton.hidden=true;
+    dialog.classList.remove('garden-guided','garden-paused','garden-reading');
+    captureButton.hidden=capControl.parentElement.hidden=exposureControl.parentElement.hidden=scaleControl.parentElement.hidden=true;
+    dialog.querySelector('#garden-hdr-option').hidden=true;
+    showPartingLines(false);
     setLoading(false);
     stopFrames();walkPanel.inert=false;fallback.hidden=false;movement.hidden=true;view.hidden=true;
     fallbackStatus.textContent=reason+' Showing the photo walk.';
@@ -4556,7 +4924,10 @@
       view.hidden=false;
     }
     cancelAnimationFrame(fallbackRippleFrame);
-    lanternReleased=false;
+    lanternReleased=lanternArrived=false;
+    music.volume=musicLevel;
+    showPartingLines(false);
+    sitButton.hidden=true;
     releaseButton.hidden=true;
     releaseStatus.textContent='';
     fallbackLantern.hidden=true;
@@ -4586,7 +4957,9 @@
       await garden.resetScene(signal);
       signal.throwIfAborted();
       setLoading(false,true);
+      display.wake();
       view.focus({preventScroll:true});
+      if(location.hash==='#guided')garden.follow(true);
     }catch(error){
       if(!signal.aborted)showFallback(error);
     }finally{
@@ -4612,20 +4985,24 @@
     link.addEventListener('click',e=>{
       if(e.button!==0 || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey)return;
       e.preventDefault();entrance=link;
-      if(location.hash!=='#memorial')history.pushState({lanternGarden:true},'','#memorial');
+      if(location.hash!==link.hash)history.pushState({lanternGarden:true},'',link.hash);
       enter();
     });
   });
   dialog.addEventListener('cancel',e=>{
     e.preventDefault();
-    if(!settingsPanel.hidden){
+    if(!standButton.hidden)garden.stand();
+    else if(!settingsPanel.hidden){
       setSettingsOpen(false);
       settingsToggle.focus({preventScroll:true});
     }else leave();
   });
   dialog.addEventListener('close',()=>{
     if(dialog.open)return;
+    garden?.remember();
     opening?.abort();opening=null;
+    garden?.stand();
+    showPartingLines(false);
     cancelAnimationFrame(fallbackRippleFrame);
     setSettingsOpen(false);
     setLoading(false);
@@ -4634,10 +5011,11 @@
     entrance?.focus({preventScroll:true});
   });
   document.querySelector('#leave-garden').addEventListener('click',leave);
-  window.addEventListener('hashchange',()=>{
-    if(location.hash==='#memorial')enter();
+  function syncMemorial(){
+    if(['#memorial','#guided','#resume'].includes(location.hash))enter();
     else if(dialog.open){if(viewer.open)viewer.close();dialog.close()}
-  });
+  }
+  window.addEventListener('hashchange',syncMemorial);
   for(const [id,delta] of [['garden-prev',-1],['garden-next',1]]){
     document.getElementById(id).onclick=()=>{
       const index=(current+delta+order.length)%order.length;
@@ -4653,6 +5031,7 @@
       startFallbackRipple();
     }
     lanternReleased=true;
+    ambience.lantern(false);
     if(document.activeElement===releaseButton){
       (fallback.hidden?view:enlarge).focus({preventScroll:true});
     }
@@ -4663,7 +5042,16 @@
               ArrowUp:'forward',ArrowDown:'back',ArrowLeft:'left',ArrowRight:'right',
               KeyQ:'left',KeyE:'right'};
   dialog.addEventListener('keydown',e=>{
+    if(!opening && !viewer.open && !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat){
+      if(e.code==='KeyF'){e.preventDefault();display.toggleFullscreen();return}
+      if(e.code==='KeyP' && !captureButton.hidden){e.preventDefault();captureButton.click();return}
+    }
     if(settings.contains(e.target))return;
+    if(!standButton.hidden && (keys[e.code] || e.code==='Space' || e.code==='Enter')){
+      e.preventDefault();
+      garden.stand();
+      return;
+    }
     if(!walkPanel.inert)fastWalk=e.shiftKey;
     const altitudeKey=flying && (e.code==='Space' || e.code==='KeyC');
     if(altitudeKey && e.code==='Space' && e.target.closest('button, input, select, a, summary'))return;
@@ -4684,12 +5072,16 @@
     button.addEventListener('click',e=>{if(e.detail===0 && garden)garden.step(action)});
   });
   window.addEventListener('blur',()=>{held.clear();fastWalk=false;resetStick();garden?.cancelLook()});
+  window.addEventListener('pagehide',()=>{if(dialog.open)garden?.remember()});
   document.addEventListener('visibilitychange',()=>{
     visibilityRevision++;
-    if(document.hidden){stopFrames();pauseMusic();ambience.pause()}
+    if(document.hidden){
+      if(dialog.open)garden?.remember();
+      stopFrames();pauseMusic();ambience.pause()
+    }
     else if(dialog.open){startFrames();playMusic();startAmbience()}
   });
   updateDirections();
   audioLabel();
-  if(location.hash==='#memorial')enter();
+  syncMemorial();
 })();

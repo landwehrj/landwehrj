@@ -1492,5 +1492,5 @@ const riverShore = (() => {
     return {updateDetail,setGrassDensity};
   }
 
-  return {center,bankX,channelBounds,clearLanternFlight,waterShader,wetBandShader,mistShader,parallaxShader,create,landscape};
+  return {center,bankX,channelBounds,clearDecks,clearLanternFlight,waterShader,wetBandShader,mistShader,parallaxShader,create,landscape};
 })();
