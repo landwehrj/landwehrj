@@ -545,7 +545,7 @@
       bounceBoxes.push({material,matrix:bounceMatrix.matrix.clone()});
     }
 
-    function addRiverMist(shader){
+    function addRiverMist(shader,woodland=false){
       shader.vertexShader='varying vec3 riverSurface;\n'+shader.vertexShader.replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
@@ -570,6 +570,14 @@
           gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,mistAmount);
           float groundMist=lowRiverMist(cameraPosition,riverSurface,${waterLevel.toFixed(2)},riverMistTime);
           gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.049,.075,.107),groundMist);
+          ${woodland?`
+          vec3 valleySky=skyAtmosphere(normalize(riverSurface-cameraPosition));
+          // Fog is thickest at the waterline. Keep distant crowns darker
+          // than the sky, including where they overlap the opposite ridge.
+          float crown=smoothstep(1.,8.,surfaceHeight);
+          vec3 treeline=min(gl_FragColor.rgb,valleySky*mix(.82,.32,crown));
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,treeline,smoothstep(19.,43.,mistDepth));
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,valleySky,valleyHaze(mistDepth));`:''}
           gl_FragColor.rgb=fadeToHorizon(gl_FragColor.rgb,riverSurface);
         #endif`
       );
@@ -584,6 +592,11 @@
     const horizonUniforms={...horizonColors,skyMoon:moonDirection,horizonDistance};
     const horizonFog=`${riverSky.atmosphere}
       uniform float horizonDistance;
+      // Water, hills and tree silhouettes must lose contrast together.
+      // A pine fading before its hillside leaves a sky-coloured cutout.
+      float valleyHaze(float distanceToEye){
+        return smoothstep(39.,128.,distanceToEye);
+      }
       vec3 fadeToHorizon(vec3 shaded,vec3 world){
         float viewDepth=-(viewMatrix*vec4(world,1.)).z;
         float haze=smoothstep(horizonDistance*.66,horizonDistance*.98,viewDepth);
@@ -813,6 +826,10 @@
             vec3 a=mirrorTap(tap+streak);
             vec3 b=mirrorTap(tap-.94*streak+spread);
             vec3 c=mirrorTap(tap+.38*streak-spread);
+            // At grazing angles the small ripples fall below a pixel. Filter
+            // along their projected slope so the treeline stays broken up.
+            float distantFacets=smoothstep(9.,37.,dist)*(1.-still);
+            base=mix(base,(a+b+c)/3.,.52*distantFacets);
             vec3 trail=.48*a*lampMask(a)+.30*b*lampMask(b)+.22*c*lampMask(c);
             float source=lampMask(base)*(1.-.85*still);
             lights=mix(base,base/(1.+5.*base.r),source);
@@ -873,7 +890,7 @@
                 +(lights*.10+vec3(.022,.043,.060)*glint)*strength;
           }
         }
-          river=mix(river,navy+vec3(.009,.016,.026),smoothstep(35.,135.,dist)*.38);
+          river=mix(river,skyAtmosphere(-view),valleyHaze(dist));
           gl_FragColor=vec4(fadeToHorizon(river,world),max(shoreFade,still));
         #include <encodings_fragment>
         }`
@@ -1710,7 +1727,7 @@
       }
     }
     const {updateDetail:detailShore,setGrassDensity}=riverShore.landscape(T,{
-      scene,reflected,submerged,color,painted,addRiverMist,shore,waterLevel,random:shoreRandom,
+      scene,reflected,submerged,color,painted,addRiverMist,horizonFog,horizonUniforms,shore,waterLevel,random:shoreRandom,
       slate:stonePores,
       paintedStone:photoMaterials.paintedStone,forestFloor:photoMaterials.forestFloor,moonDirection,
       nightTime,stock:photoMaterials.stockLandscape,compact:touchInput.matches
@@ -1722,6 +1739,15 @@
     const bankLanterns=shore.lanterns.map(lamp=>({
       ...lamp,phase:shoreRandom()*fullTurn,speed:.29+shoreRandom()*.16
     }));
+    // Thin out the last group past the lit terrain. These remote lights
+    // only need a silhouette and reflection, outside the bank lighting grid.
+    for(const side of [-1,1]){
+      for(const depth of [5,12,24]){
+        const z=shore.firstZ-depth+side*1.9,offset=1.1+.56*Math.sin(depth+side);
+        bankLanterns.push({x:bankX(z,side)+side*offset,y:shore.ground(z,side,offset)+1,
+          z,size:.68,phase:depth*side,speed:.34});
+      }
+    }
     const bankMeshes=[[bankShade,paper],[bankHoop,bamboo]].map(([geometry,material])=>{
       const mesh=new T.InstancedMesh(geometry,material,bankLanterns.length);
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
@@ -3536,11 +3562,13 @@
         const rise=t*speed+phase,sway=t*speed*.72+phase*1.7;
         support.position.set(x+breeze.x*Math.sin(sway),y+breeze.y*Math.sin(rise),z+breeze.z*Math.cos(sway*.83));
         support.rotation.set(.045*Math.cos(rise),phase+.14*Math.sin(sway),.065*Math.sin(sway));
-        support.scale.setScalar(size);support.updateMatrix();
+        const taper=T.MathUtils.smoothstep(z-shore.firstZ,-32,22);
+        const visible=taper*T.MathUtils.smoothstep(camera.far-camera.position.distanceTo(support.position),1,14);
+        support.scale.setScalar(size*Math.max(.001,visible));support.updateMatrix();
         const power=.94+.045*Math.sin(t*3.2+phase)+.025*Math.sin(t*6.7+phase*2.1);
         capCenter.set(0,.32,0).applyMatrix4(support.matrix);
-        shore.lighting.set(i,capCenter.x,capCenter.y,capCenter.z,power*size);
-        bankHazePower.setX(i,power);
+        if(i<shore.lanterns.length)shore.lighting.set(i,capCenter.x,capCenter.y,capCenter.z,power*size*taper);
+        bankHazePower.setX(i,power*visible);
         for(const mesh of bankMeshes)mesh.setMatrixAt(i,support.matrix);
       });
       shore.lighting.sources.needsUpdate=true;

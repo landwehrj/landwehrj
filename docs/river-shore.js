@@ -4,7 +4,7 @@ const riverShore = (() => {
   const bankOffsets=[-2.7,-.86,0,.30,.52,.79,1.1,1.45,1.8,2.2,2.65,3.17,3.8,4.6,5.55,6.8,8.4,11,16.6,25.2,39];
   const offsets=[...bankOffsets,46,54,64,75,89,105,124,150,183,224,275,338,416,510,630];
   const rows=Math.ceil((lastZ-firstZ)/.68),rowDepth=(lastZ-firstZ)/rows;
-  const outerRows=66,outerSpacing=8;
+  const outerRows=120,outerSpacing=3;
   const terrainRows=[
     ...Array.from({length:outerRows},(_,i)=>firstZ-(outerRows-i)*outerSpacing),
     ...Array.from({length:rows+1},(_,i)=>firstZ+i*rowDepth),
@@ -38,10 +38,15 @@ const riverShore = (() => {
     });
   }
   const center=z=>6.7*Math.sin((z+10)*.046)+.013*z;
+  // Ease the open water around a headland beyond the last detailed bank.
+  function beyondBend(z){
+    const t=Math.min(1,Math.max(0,(firstZ-2-z)/94));
+    return t*t*(3-2*t);
+  }
   function bankX(z,side){
     const width=18.5+3.2*Math.sin(z*.057+.2);
     const coves=.88*Math.sin(z*.28+side*1.8)+.39*Math.sin(z*.83-side*.7);
-    const bank=center(z)+side*(width+coves);
+    const bank=center(z)+side*(width+coves)+beyondBend(z)*(15-side*7);
     let setback=0;
     for(const deck of decks){
       const endDistance=Math.abs(z-deck.z)-deck.depth/2;
@@ -177,12 +182,22 @@ const riverShore = (() => {
   `;
 
   const woodlandMistShader=`
-    float woodlandMist(vec3 eye,vec3 surface,float waterY,float time){
-      if(shoreDistance(surface.xz)>-4.2)return 0.;
+    uniform sampler2D canopyShadow;
+    float pineShade(vec3 p,float time,float softness){
+      vec2 q=p.xz-p.y*shoreMoon.xz/shoreMoon.y;
+      q+=vec2(.085,.039)*sin(dot(q,vec2(.146,.097))-time*.96);
+      vec2 uv=vec2((q.x+${halfWidth.toFixed(1)})/${(halfWidth*2).toFixed(1)},
+                   1.-(q.y-(${firstZ.toFixed(1)}))/${(lastZ-firstZ).toFixed(1)});
+      return texture2D(canopyShadow,uv,softness).a;
+    }
+    vec2 woodlandMist(vec3 eye,vec3 surface,float waterY,float time){
+      if(shoreDistance(surface.xz)>-4.2)return vec2(0.);
       vec3 ray=eye-surface;
       float distanceToEye=length(ray);
+      float visible=1.-smoothstep(39.,83.,distanceToEye);
+      if(visible<=0.)return vec2(0.);
       float reach=min(distanceToEye,23.);
-      float density=0.;
+      float density=0.,shafts=0.;
       for(int cell=0;cell<4;cell++){
         vec3 p=surface+ray*(reach*(float(cell)+.5)/(4.*max(distanceToEye,.01)));
         float inland=-shoreDistance(p.xz);
@@ -192,8 +207,13 @@ const riverShore = (() => {
         float drift=.66+.26*sin(dot(p.xz,vec2(.24,.13))+time*.11)
                     +.08*cos(dot(p.xz,vec2(-.19,.34))-time*.16);
         density+=fogBank*layer*drift;
+        float gap=1.-pineShade(p,time,1.25);
+        float veil=smoothstep(-.36,.57,height)*(1.-smoothstep(1.4,4.8,height));
+        shafts+=fogBank*veil*drift*gap*gap;
       }
-      return .26*(1.-exp(-.064*reach*density))*smoothstep(3.,11.,distanceToEye);
+      float forward=max(0.,dot(shoreMoon,-ray/max(distanceToEye,.01)));
+      return vec2(.23*(1.-exp(-.064*reach*density)),shafts*(.013+.046*forward*forward))
+             *visible*smoothstep(3.,11.,distanceToEye);
     }
   `;
 
@@ -277,8 +297,10 @@ const riverShore = (() => {
       const roots=.19*Math.sin(z*1.58-offset*2.06)+.105*Math.cos(z*2.13+offset*1.49+side);
       const nuggets=.10*Math.sin(z*2.24+offset*2.61+side)*Math.cos(z*.79-offset*1.51)
         +.057*Math.sin(z*3.53-offset*3.13+side);
+      const ridge=beyondBend(z)*T.MathUtils.smoothstep(offset,1.5,27);
       const bank=waterLevel+slope+Math.min(1,Math.max(0,offset)*.42)*relief
-        +shelf*(.14+.20*Math.sin(z*.58+side)+roots+nuggets);
+        +shelf*(.14+.20*Math.sin(z*.58+side)+roots+nuggets)
+        +ridge*(1.4+4.8*patchNoise(z*.043,offset*.055+side*12));
       if(offset<=39)return bank;
       const foothills=5.7+4.1*Math.sin(z*.031+side+offset*.046)
         +2.4*Math.sin(z*.073-offset*.063+side);
@@ -289,8 +311,9 @@ const riverShore = (() => {
     }
     function ground(z,side,offset,bankAtZ=bankX(z,side)){
       // Match the triangles of the visible terrain so roots and stones sit on it.
-      const row=T.MathUtils.clamp((z-firstZ)/rowDepth,0,rows);
-      const lower=Math.min(rows-1,Math.floor(row)),t=row-lower;
+      const at=z<firstZ?(z-firstZ)/outerSpacing:z>lastZ?rows+(z-lastZ)/outerSpacing:(z-firstZ)/rowDepth;
+      const row=T.MathUtils.clamp(at,-outerRows,rows+outerRows);
+      const lower=Math.min(rows+outerRows-1,Math.floor(row)),t=row-lower;
       const bankRows=terrain[side>0?1:0];
       const near=bankRows[outerRows+lower],far=bankRows[outerRows+lower+1];
       const bank=T.MathUtils.lerp(near.bank,far.bank,t);
@@ -330,7 +353,7 @@ const riverShore = (() => {
         }
       }
     }
-    return {ground,terrain,lanterns,lanternDrift,profile,lighting:bankLighting(T,lanterns,lanternDrift,waterLevel)};
+    return {firstZ,ground,terrain,lanterns,lanternDrift,profile,lighting:bankLighting(T,lanterns,lanternDrift,waterLevel)};
   }
 
   function plantBuilder(T,mapped=false){
@@ -624,7 +647,104 @@ const riverShore = (() => {
     return rock;
   }
 
-  function landscape(T,{scene,reflected,submerged,color,painted,addRiverMist,shore,waterLevel,random,slate,paintedStone,forestFloor,moonDirection,nightTime,stock,compact}){
+  // A few thousand full pine models would be expensive in both the main and
+  // reflected views. Draw four branching silhouettes once for the outer hills.
+  function distantForest(T,{scene,reflected,color,painted,horizonFog,horizonUniforms,shore,compact}){
+    let seed=9157;
+    const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+    const needles=painted(1024,ctx=>{
+      for(let i=0;i<4;i++){
+        ctx.save();
+        ctx.translate(i*256+128,0);
+        ctx.fillStyle='#fff';
+        ctx.beginPath();
+        ctx.moveTo(-5,1024);ctx.lineTo(0,14);ctx.lineTo(5,1024);ctx.fill();
+        const depth=690+rand()*273;
+        for(let j=0;j<146;j++){
+          const t=(j+rand())/146,y=16+t*depth;
+          const span=(j%2?1:-1)*(7+105*t**.71)*(.37+.63*rand());
+          const droop=span*(j%2?1:-1)*(.22+rand()*.7);
+          const grey=145+Math.floor(rand()*109);
+          ctx.strokeStyle='rgb('+grey+','+grey+','+grey+')';
+          ctx.lineWidth=3+5*t;
+          ctx.beginPath();ctx.moveTo(0,y);ctx.quadraticCurveTo(span*.65,y+droop,span,y+droop*.81);ctx.stroke();
+          ctx.lineWidth=2+rand()*4;
+          for(let k=0;k<16;k++){
+            const f=rand(),x=f*span,h=y+droop*f*(2-1.19*f);
+            ctx.beginPath();ctx.moveTo(x,h);
+            ctx.lineTo(x+span*.13,h+(rand()-.34)*(16+49*t));ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    });
+    // Let the silhouettes pick up the local sky colour through the haze.
+    // Their tips stay darker than the sky even above the valley mist.
+    const material=new T.ShaderMaterial({
+      uniforms:{...horizonUniforms,needles:{value:needles}},
+      side:T.DoubleSide,vertexColors:true,toneMapped:false,
+      vertexShader:`
+        varying vec2 treeUV;
+        varying vec3 world,tint;
+        void main(){
+          treeUV=uv;tint=color;
+          world=(modelMatrix*vec4(position,1.)).xyz;
+          gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+        }`,
+      fragmentShader:`${horizonFog}
+        uniform sampler2D needles;
+        varying vec2 treeUV;
+        varying vec3 world,tint;
+        void main(){
+          vec4 branch=texture2D(needles,treeUV);
+          if(branch.a<.44)discard;
+          vec3 ray=world-cameraPosition;
+          vec3 sky=skyAtmosphere(normalize(ray));
+          float base=1.-smoothstep(.5,7.,world.y);
+          float veil=mix(.11+.21*base,1.,valleyHaze(length(ray)));
+          vec3 pine=min(tint*branch.r,sky*.23);
+          gl_FragColor=vec4(fadeToHorizon(mix(pine,sky,veil),world),1.);
+          #include <encodings_fragment>
+        }`
+    });
+    const shadow=color('#081822'),lit=color('#203539');
+    for(const side of [-1,1]){
+      for(let start=firstZ-240;start<lastZ+180;start+=48){
+        const vertices=[],uvs=[],tints=[],indices=[];
+        for(let band=0;band<5;band++){
+          for(let z=start+rand()*2;z<start+48;z+=(1.2+rand()*2.1)*(compact?1.45:1)){
+            const outer=Math.max(firstZ-z,z-lastZ);
+            const grove=patchNoise(z*.062,side*17+band*.7);
+            if(grove<.30 || (band<2 && outer<-24+rand()*24))continue;
+            const offset=[3,10,21,34,49][band]+rand()*[6,10,14,18,24][band];
+            const x=bankX(z,side)+side*offset;
+            const y=shore.ground(z,side,offset)-.34;
+            const taper=1-.50*T.MathUtils.smoothstep(outer,-20,58);
+            const height=(2.7+grove*6.2+rand()*4.2)*taper*(band===0?.79:1);
+            const width=height*(.105+.083*rand()),lean=(rand()-.5)*height*.16;
+            const shade=shadow.clone().lerp(lit,rand()*.74);
+            const u=Math.floor(rand()*4)/4,spin=rand()*Math.PI;
+            for(const angle of [spin,spin+Math.PI/2]){
+              const a=vertices.length/3,dx=Math.cos(angle)*width,dz=Math.sin(angle)*width;
+              vertices.push(x-dx,y,z-dz,x+dx,y,z+dz,x+dx+lean,y+height,z+dz,x-dx+lean,y+height,z-dz);
+              uvs.push(u,0,u+.25,0,u+.25,1,u,1);
+              for(let i=0;i<4;i++)tints.push(shade.r,shade.g,shade.b);
+              indices.push(a,a+1,a+2,a,a+2,a+3);
+            }
+          }
+        }
+        const geometry=new T.BufferGeometry();
+        geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+        geometry.setAttribute('color',new T.Float32BufferAttribute(tints,3));
+        geometry.setAttribute('uv',new T.Float32BufferAttribute(uvs,2));
+        geometry.setIndex(indices);
+        scene.add(reflected(new T.Mesh(geometry,material)));
+      }
+    }
+  }
+
+  function landscape(T,{scene,reflected,submerged,color,painted,addRiverMist,horizonFog,horizonUniforms,shore,waterLevel,random,slate,paintedStone,forestFloor,moonDirection,nightTime,stock,compact}){
+    distantForest(T,{scene,reflected,color,painted,horizonFog,horizonUniforms,shore,compact});
     const litHeight=waterLevel.toFixed(2);
     const lightMapOffset=(halfWidth*2).toFixed(1);
     const lightMapLength=(lastZ-firstZ).toFixed(1);
@@ -634,6 +754,26 @@ const riverShore = (() => {
     contact.scale(contactCanvas.width/(halfWidth*2),contactCanvas.height/(lastZ-firstZ));
     contact.translate(halfWidth,-firstZ);
     const groundContacts=new T.CanvasTexture(contactCanvas);
+    // Project a soft footprint of each crown along the moon direction. Mist
+    // samples the same gaps as the ground, including in the planar reflection.
+    const crowns=document.createElement('canvas');
+    crowns.width=compact?256:512;crowns.height=compact?1024:2048;
+    const shade=crowns.getContext('2d');
+    shade.scale(crowns.width/(halfWidth*2),crowns.height/(lastZ-firstZ));
+    shade.translate(halfWidth,-firstZ);
+    const canopyShadow=new T.CanvasTexture(crowns);
+    function castCrown(x,y,z,height,width){
+      const moon=moonDirection.value;
+      for(let i=0;i<14;i++){
+        const t=i/14,angle=2.4*i+x;
+        const reach=width*(.135-.088*t);
+        const h=y+height*(.24+.71*t);
+        const px=x-h*moon.x/moon.y+reach*Math.cos(angle);
+        const pz=z-h*moon.z/moon.y+reach*Math.sin(angle);
+        shade.fillStyle='rgba(0,0,0,.58)';
+        shade.beginPath();shade.arc(px,pz,1.18*reach,0,Math.PI*2);shade.fill();
+      }
+    }
     function darkenGround(x,z,radius,strength=.76,aspect=1,spin=0){
       contact.save();
       contact.translate(x,z);
@@ -671,17 +811,32 @@ const riverShore = (() => {
         +(lodRange?'-lod'+lodRange:'')+(coverRange?'-cover'+coverRange:'')+(understory?'-understory':'');
       if(finish){Object.assign(material,finish);material.roughness=1}
       material.onBeforeCompile=shader=>{
-        addRiverMist(shader);
+        addRiverMist(shader,true);
         shader.uniforms.riverBankProfile={value:shore.profile};
+        shader.uniforms.canopyShadow={value:canopyShadow};
         shader.fragmentShader=waterShader+woodlandMistShader+shader.fragmentShader.replace(
           '#include <fog_fragment>',`
           #include <fog_fragment>
-          float forestHaze=woodlandMist(cameraPosition,riverSurface,${litHeight},riverMistTime);
-          gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.068,.103,.143),forestHaze);
+          vec2 forestHaze=woodlandMist(cameraPosition,riverSurface,${litHeight},riverMistTime);
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.055,.093,.148),forestHaze.x)
+            +vec3(.39,.63,1.)*forestHaze.y;
         `);
-        const exposure= rim?'varying float canopyExposure;\n':'';
+        const exposure=rim?'varying float canopyExposure,needleTint;\n':'';
         if(rim)shader.vertexShader='attribute float shoreExposure;\n'+exposure+shader.vertexShader.replace(
           '#include <begin_vertex>','#include <begin_vertex>\n canopyExposure=shoreExposure;');
+        if(rim && !understory){
+          // Prefilter fine needles before alpha testing. Keep the branching
+          // silhouette and soften the remaining edge into the blue night air.
+          shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+            vec4 needles=texture2D(map,vUv,.38);
+            diffuseColor*=mapTexelToLinear(needles);
+            diffuseColor.rgb*=mix(vec3(.80,.94,1.16),vec3(1.21,1.04,.79),needleTint);
+            float fringe=1.-smoothstep(.27,.72,needles.a);
+          `).replace('#include <fog_fragment>',`
+            gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.014,.027,.055),fringe*.29);
+            #include <fog_fragment>
+          `);
+        }
         if(lodRange){
           const varyings='varying float shoreBlend;\nvarying float shoreCoarse;\n';
           shader.uniforms.detailEye=detailEye;
@@ -709,15 +864,23 @@ const riverShore = (() => {
               distance(detailEye,plantFrame[3].xyz));
             shoreCoarse=shoreLOD;`:''}
             vec2 anchor=plantFrame[3].xz;
+            ${rim?'needleTint=fract(dot(anchor,vec2(.697,.339)));':''}
             float gust=sin(dot(anchor,vec2(.146,.097))-bankWindTime*.96)
               +.33*sin(dot(anchor,vec2(-.08,.24))+bankWindTime*1.68);
             gust=.78*gust+.65*riverGust(anchor,bankWindTime);
             float bend=clamp(position.y,0.,1.);
             float amplitude=${wind==='grass'?'.25':'.035'}*length(plantFrame[1].xyz);
             vec3 windOffset=vec3(.91,0.,.42)*amplitude*bend*bend*gust;
-            ${wind==='canopy'?`
+            ${lodRange?`
+            // Branches share the trunk's travelling gust. The tips flex at
+            // different phases while the wood and foliage move together.
+            float reach=smoothstep(.018,.20,length(position.xz));
+            float sway=sin(dot(anchor,vec2(.19,.33))+position.y*18.+bankWindTime*1.62);
+            float spring=amplitude*reach*(.42*gust+.28*sway);
+            windOffset+=vec3(.71,-.32,.53)*spring;
+            ${rim?`
             float flutter=sin(dot(position.xz,vec2(13.4,16.5))+dot(anchor,vec2(.21,.33))+bankWindTime*2.1);
-            windOffset.z+=.050*bend*uv.y*flutter;`:''}
+            windOffset.z+=amplitude*.33*bend*uv.y*flutter*(.43+abs(gust));`:''}`:''}
             vec3 axisX=plantFrame[0].xyz,axisZ=plantFrame[2].xyz;
             transformed.x+=dot(windOffset,axisX)/dot(axisX,axisX);
             transformed.z+=dot(windOffset,axisZ)/dot(axisZ,axisZ);
@@ -779,11 +942,17 @@ const riverShore = (() => {
           float canopyLight=mix(.23,1.,canopyExposure);
           float moonFacing=dot(bankNormal,shoreMoon);
           float moonDiffuse=max(0.,moonFacing);
-          float moonThroughLeaf=.27*max(0.,-moonFacing);
+          float moonThroughLeaf=.45*max(0.,-moonFacing);
           irradiance*=canopyLight;
           irradiance+=vec3(.22,.38,.63)*canopyLight*(.12+moonDiffuse+moonThroughLeaf);
           reflectedLight.directDiffuse*=mix(.34,1.,canopyExposure);
           reflectedLight.directSpecular*=mix(.40,1.,canopyExposure);`:''}
+          ${!rim?`
+          float cover=pineShade(riverSurface,riverMistTime,.36);
+          float woodland=smoothstep(1.6,5.4,-shoreDistance(riverSurface.xz));
+          reflectedLight.directDiffuse*=1.-.56*cover*woodland;
+          reflectedLight.directSpecular*=1.-.72*cover*woodland;
+          irradiance+=vec3(.16,.24,.39)*woodland*skyView*(1.-cover);`:''}
           float bankZ=riverSurface.z;
           float midpoint=6.7*sin((bankZ+10.)*.046)+.013*bankZ;
           float side=step(midpoint,riverSurface.x);
@@ -1130,8 +1299,12 @@ const riverShore = (() => {
     }
     function placePlant(plant,side,x,y,z,size,spin,tilt=0){
       const {canopy,parts}=plant.near;
-      return place(canopy,x,y,z,size,size,size,spin,tilt,(matrix,extent)=>{
+      const pine=pines.includes(plant);
+      const width=pine?size*(.71+.62*patchNoise(x*1.18,z*.91)):size;
+      const depth=pine?size*(.77+.48*patchNoise(z*.59,x*1.25)):size;
+      return place(canopy,x,y,z,width,size,depth,spin,tilt,(matrix,extent)=>{
         queueShore(side,z,canopy,parts,matrix,extent,plant);
+        if(pine)castCrown(x,y,z,size,width);
       });
     }
     function placeShrub(index,side,x,y,z,width,height,spin){
@@ -1292,11 +1465,13 @@ const riverShore = (() => {
           const leading=pos>-214 && pos<36 && i<2;
           const offset=leading?3.6+random()*3.2:depth+(random()-.5)*6.2;
           const x=bankX(pos,side)+side*offset;
-          const height=leading?3.65+random()*5.1:2.6+random()**.85*8.2;
-          const spin=random()*Math.PI*2,tilt=(random()-.5)*.15;
+          const grove=patchNoise(pos*.051,side*9+offset*.052);
+          const height=(leading?3.65+random()*5.1:2.6+random()**.85*8.2)*(.83+.43*grove);
+          const spin=random()*Math.PI*2,tilt=(random()-.5)*.20;
           const base=shore.ground(pos,side,offset)-.13;
           const trunkRadius=height*(.029+random()*.014);
           const variety=pines[(Math.floor((pos-firstZ)/6)+i)%pines.length];
+          if(!leading && grove<.25 && i%3!==0)continue;
           if(!placePlant(variety,side,x,base,pos,height,spin,tilt))continue;
           darkenGround(x,pos,trunkRadius*.90+.15,.86);
           if(offset<10 && pos>-218 && pos<36)trees.push({x,z:pos,height,spin,tilt,base});
@@ -1634,6 +1809,34 @@ const riverShore = (() => {
         const x=lamp.x+side*(detailRandom()-.5)*.96,z=lamp.z+(detailRandom()<.5?-1:1)*(.66+.52*detailRandom());
         plantFern(x,z,.76+detailRandom()*.36,z);
         plantFern(x-side*.21,z+.43,.51+detailRandom()*.19,z+.7);
+      }
+      // Small groups of young pines and occasional weathered snags on the
+      // forest edge. Keep them out of the clearings between mature stands.
+      if(pines.length)for(let z=-262;z<78;z+=7+detailRandom()*9){
+        const offset=4.2+detailRandom()*7;
+        if(patchNoise(z*.051,side*9+offset*.052)<.29)continue;
+        const x=bankX(z,side)+side*offset;
+        if(!clearRock(x,z,.36) || trees.some(t=>Math.hypot(x-t.x,z-t.z)<.85))continue;
+        const base=floorHeight(x,z)-.09,angle=detailRandom()*Math.PI*2;
+        if(detailRandom()<.29){
+          const batch=litterAt(z,wood),height=2.8+detailRandom()*3.1;
+          const trunk=t=>new T.Vector3(x+height*t*.074*Math.cos(angle),base+height*t,z+.23*t*t);
+          deadwood(T,batch,[trunk(0),trunk(.42),trunk(.79),trunk(1)],[.099,.075,.043,.024],.94);
+          for(let k=0;k<8;k++){
+            const foot=trunk(.29+.083*k),a=k*2.4+angle;
+            const tip=foot.clone().addScaledVector(new T.Vector3(Math.cos(a),detailRandom()-.46,Math.sin(a)),.24+.53*detailRandom());
+            deadwood(T,batch,[foot,foot.clone().lerp(tip,.53).add(new T.Vector3(0,.07,0)),tip],[.027,.018,.006],.89);
+          }
+          darkenGround(x,z,.38,.76);
+        }else{
+          for(let j=0;j<(compact?1:3);j++){
+            const px=x+Math.cos(angle+j*2)*j*.9,pz=z+Math.sin(angle+j*2)*j*.9;
+            const size=(j?.76:1.7)+detailRandom()*1.4;
+            if(clearRock(px,pz,.22) && placePlant(pines[0],side,px,floorHeight(px,pz)-.06,pz,size,angle+j,.07*Math.sin(angle+j))){
+              darkenGround(px,pz,.17*size,.62);
+            }
+          }
+        }
       }
       for(const litter of debris.values())scene.add(reflected(new T.Mesh(litter.geometry(),litterMaterial)));
       for(const batch of wood.values())scene.add(reflected(new T.Mesh(batch.geometry(),woodMaterial)));
