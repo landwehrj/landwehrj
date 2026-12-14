@@ -5,7 +5,8 @@ const riverWalk = (() => {
     {name:'Early days', x:-5, z:-18, width:9, depth:9, photos:[4,5,6]},
     {name:'Keeping watch', x:3, z:-36, width:11, depth:12, photos:[7,8,9,10,11]},
     {name:'At the keyboard', x:-3, z:-55, width:9, depth:9, photos:[12,13,14]},
-    {name:'Quiet hours', x:1, z:-72, width:9, depth:9, photos:[2,3]}
+    {name:'Her Favorite Places', x:1, z:-72, width:9, depth:9, photos:[18,19,21,24], furnished:true},
+    {name:'Quiet hours', x:-1, z:-89, width:9, depth:9, photos:[2,3], moonGate:true}
   ];
   const route=[],bridges=[],lanternSpans=[];
   const width=3.14,approach=1.35,landingWidth=6.6,landingDepth=4.7;
@@ -56,7 +57,7 @@ const riverWalk = (() => {
     }
     route.push(back);
   }
-  const trail=[route[route.length-1],[1,-85],[-4,-98],[-8,-108],[-8,-123],
+  const trail=[route[route.length-1],[-1,-98],[-8,-108],[-8,-123],
                [-2,-136],[1,-147],[-5,-162],[-6,-178],[-2,-191],[-2,-205]];
   const end=trail[trail.length-1];
   bridge([...trail.slice(0,-1),[end[0],end[1]+landingDepth/2]]);

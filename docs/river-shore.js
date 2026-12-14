@@ -649,7 +649,8 @@ const riverShore = (() => {
 
   // A few thousand full pine models would be expensive in both the main and
   // reflected views. Draw four branching silhouettes once for the outer hills.
-  function distantForest(T,{scene,reflected,color,painted,horizonFog,horizonUniforms,shore,compact}){
+  function distantForest(T,{scene,reflected,color,painted,horizonFog,horizonUniforms,shore,compact,
+    hasPines,canopyShadow,moonDirection,nightTime,waterLevel}){
     let seed=9157;
     const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
     const needles=painted(1024,ctx=>{
@@ -681,7 +682,8 @@ const riverShore = (() => {
     // Let the silhouettes pick up the local sky colour through the haze.
     // Their tips stay darker than the sky even above the valley mist.
     const material=new T.ShaderMaterial({
-      uniforms:{...horizonUniforms,needles:{value:needles}},
+      uniforms:{...horizonUniforms,needles:{value:needles},riverBankProfile:{value:shore.profile},
+        canopyShadow:{value:canopyShadow},shoreMoon:moonDirection,riverMistTime:nightTime},
       side:T.DoubleSide,vertexColors:true,toneMapped:false,
       vertexShader:`
         varying vec2 treeUV;
@@ -693,6 +695,10 @@ const riverShore = (() => {
         }`,
       fragmentShader:`${horizonFog}
         uniform sampler2D needles;
+        uniform vec3 shoreMoon;
+        uniform float riverMistTime;
+        ${waterShader}
+        ${woodlandMistShader}
         varying vec2 treeUV;
         varying vec3 world,tint;
         void main(){
@@ -700,10 +706,12 @@ const riverShore = (() => {
           if(branch.a<.44)discard;
           vec3 ray=world-cameraPosition;
           vec3 sky=skyAtmosphere(normalize(ray));
-          float base=1.-smoothstep(.5,7.,world.y);
-          float veil=mix(.11+.21*base,1.,valleyHaze(length(ray)));
-          vec3 pine=min(tint*branch.r,sky*.23);
-          gl_FragColor=vec4(fadeToHorizon(mix(pine,sky,veil),world),1.);
+          float base=1.-smoothstep(.08,.81,treeUV.y);
+          float veil=mix(.26+.25*base,1.,valleyHaze(length(ray)));
+          vec3 pine=min(tint*branch.r,sky*.30);
+          vec3 canopy=fadeToHorizon(mix(pine,sky,veil),world);
+          vec2 haze=woodlandMist(cameraPosition,world,${waterLevel.toFixed(2)},riverMistTime);
+          gl_FragColor=vec4(mix(canopy,vec3(.055,.093,.148),haze.x)+vec3(.39,.63,1.)*haze.y,1.);
           #include <encodings_fragment>
         }`
     });
@@ -716,7 +724,11 @@ const riverShore = (() => {
             const outer=Math.max(firstZ-z,z-lastZ);
             const grove=patchNoise(z*.062,side*17+band*.7);
             if(grove<.30 || (band<2 && outer<-24+rand()*24))continue;
-            const offset=[3,10,21,34,49][band]+rand()*[6,10,14,18,24][band];
+            // Full pine models reach 34 m inland. Allow for crowns, lean and
+            // wind, then ease the backdrop back to the banks beyond the groves.
+            const setback=hasPines?1-T.MathUtils.smoothstep(outer,6,52):0;
+            const offset=[3,10,21,34,49][band]+rand()*[6,10,14,18,24][band]
+              +setback*[38,35,21,16,12][band];
             const x=bankX(z,side)+side*offset;
             const y=shore.ground(z,side,offset)-.34;
             const taper=1-.50*T.MathUtils.smoothstep(outer,-20,58);
@@ -744,7 +756,6 @@ const riverShore = (() => {
   }
 
   function landscape(T,{scene,reflected,submerged,color,painted,addRiverMist,horizonFog,horizonUniforms,shore,waterLevel,random,slate,paintedStone,forestFloor,moonDirection,nightTime,stock,compact}){
-    distantForest(T,{scene,reflected,color,painted,horizonFog,horizonUniforms,shore,compact});
     const litHeight=waterLevel.toFixed(2);
     const lightMapOffset=(halfWidth*2).toFixed(1);
     const lightMapLength=(lastZ-firstZ).toFixed(1);
@@ -1193,6 +1204,8 @@ const riverShore = (() => {
       return {name:preset.name,near,far,range};
     }
     const pines=stock?.presets.pines.map(preset=>stockPlant(preset,compact?20:34)).filter(Boolean) ?? [];
+    distantForest(T,{scene,reflected,color,painted,horizonFog,horizonUniforms,shore,compact,
+      hasPines:pines.length>0,canopyShadow,moonDirection,nightTime,waterLevel});
     const shrubs=stock?.presets.bushes.map(preset=>stockPlant(preset,compact?9:17,true)).filter(Boolean) ?? [];
     const shoreChunks=new Map(),detailGroups=[],grassBatches=[];
     const stoneShapes=stock?.presets.rocks.map(readGeometry) ?? Array.from({length:3},(_,i)=>shoreRock(T,i));

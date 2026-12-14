@@ -76,6 +76,9 @@
   const releaseStatus=dialog.querySelector('#garden-release-status');
   const sitButton=dialog.querySelector('#garden-sit');
   const standButton=dialog.querySelector('#garden-stand');
+  const windowPhoto=dialog.querySelector('#garden-window-photo');
+  const switchButton=dialog.querySelector('#garden-switch');
+  const keepsakesButton=dialog.querySelector('#garden-keepsakes');
   const topPanel=dialog.querySelector('.garden-top');
   const fallbackLantern=fallback.querySelector('.fallback-lantern');
   const farewell = document.querySelector('#garden-farewell');
@@ -218,8 +221,8 @@
   }
   function loadShadowMaps(mode){
     return Promise.all([
-      loadShadowTexture('river-shadow-mask.png?v=keepsakes'),
-      mode>1?loadShadowTexture('river-shadow-depth.png?v=keepsakes',true):null
+      loadShadowTexture('river-shadow-mask.png?v=print-switch'),
+      mode>1?loadShadowTexture('river-shadow-depth.png?v=print-switch',true):null
     ]);
   }
   function saveGraphics(settings){
@@ -336,6 +339,7 @@
     enlarge.textContent=memorialPhotoMemories.has(id)?'Photo & memory':'View photo';
     captionEl.textContent=caption;
     const room=rooms.find(r=>r.photos.includes(id));
+    enlarge.dataset.open=room?.furnished?'places':'all';
     locationEl.textContent=(room?.name || 'The last overlook')+' · '+(current+1)+' / '+order.length;
     enlarge.dataset.photo = id;
     if (!fallback.hidden) {
@@ -526,7 +530,7 @@
     scene.add(...sceneLights.map(reflected));
     const submergedLayer=2;
     const submerged=obj=>{obj.layers.enable(submergedLayer);return obj};
-    const galleryHeights=[3.5,3.23,4.05,3.65,3.25];
+    const galleryHeights=[3.5,3.23,4.05,3.65,3.68,3.25];
     const supportsGI=Boolean(giButton && renderer.capabilities.isWebGL2 && typeof riverGI!=='undefined');
     const giUniforms=supportsGI?riverGI.uniforms(T):null;
     const movingValues=movingButton && renderer.capabilities.isWebGL2 && typeof riverShadows!=='undefined'
@@ -656,7 +660,7 @@
     const [ax,ay,aw,ah]=atlas.regions[1];
     const photoUniforms={
       photograph:{value:null},furMask:{value:furMask},
-      photoRegion:{value:new T.Vector4((ax+.5)/2048,1-(ay+ah-.5)/2048,(aw-1)/2048,(ah-1)/2048)}
+      photoRegion:{value:new T.Vector4((ax+.5)/atlas.width,1-(ay+ah-.5)/atlas.height,(aw-1)/atlas.width,(ah-1)/atlas.height)}
     };
     const samplePortrait=`
       uniform sampler2D photograph,furMask;
@@ -1164,7 +1168,7 @@
       if(finish.timber)shader.uniforms.weatheredTimber={value:finish.timber};
       shader.vertexShader=varyings+shader.vertexShader.replace('#include <begin_vertex>',`
         #include <begin_vertex>
-        vec3 railScale=vec3(1.0);
+        vec3 railScale=vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz));
         #ifdef USE_INSTANCING
           railScale=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
         #endif
@@ -1172,9 +1176,11 @@
         railNormal=normal.${axes};
         ${finish.curved?'curvedGrain=uv;':''}
         ${finish.timber?`
-        vec3 timberOrigin=modelMatrix[3].xyz;
+        // Choose the grain in board space. A sliding drawer changes its world
+        // position on every frame but keeps the same cut of wood.
+        vec3 timberOrigin=railScale;
         #ifdef USE_INSTANCING
-          timberOrigin+=instanceMatrix[3].xyz;
+          timberOrigin=instanceMatrix[3].xyz;
         #endif
         timberSeed=fract(sin(dot(timberOrigin,vec3(13.1,37.4,57.7)))*43758.5453);`:''}
       `);
@@ -1516,6 +1522,18 @@
             roughnessFactor=mix(roughnessFactor,${isStone?'.20,wetness':'.31,wetness*.74'});
           `);
           if(castShadows)riverShadows.receive(T,shader,shadowValues,rooms.length);
+          if(isPrint){
+            // Both images share one opaque print, including its paper, light and glass.
+            shader.vertexShader='attribute vec3 pairedUV; varying vec3 secondPrint;\n'+shader.vertexShader
+              .replace('#include <begin_vertex>','#include <begin_vertex>\nsecondPrint=pairedUV;');
+            shader.fragmentShader='varying vec3 secondPrint;\n'+shader.fragmentShader
+              .replace('#include <map_fragment>',`
+                vec4 ink=mix(texture2D(map,vUv),texture2D(map,secondPrint.xy),secondPrint.z);
+                ink=mapTexelToLinear(ink);
+                diffuseColor*=ink;
+              `)
+              .replace('#include <emissivemap_fragment>','totalEmissiveRadiance*=ink.rgb;');
+          }
           if(isPrint || isMat || isFrame){
             // Light from the bar above each frame falls across the print and mat.
             const pictureVarying='varying vec3 pictureFace;\n';
@@ -2124,6 +2142,7 @@
     });
     const uprightCedar=new T.MeshStandardMaterial({color:color('#876f5f'),roughness:.72});
     const crossTimber=new T.MeshStandardMaterial({color:color('#8a7362'),roughness:.73});
+    const walnut=new T.MeshStandardMaterial({color:color('#ac805d'),roughness:.57});
     const rafterTimber=new T.MeshStandardMaterial({color:color('#836c5e'),roughness:.76});
     const slatWood=new T.MeshStandardMaterial({color:color('#856d5c'),roughness:.77});
     const gateWood=new T.MeshStandardMaterial({color:color('#776453'),roughness:.72,vertexColors:true});
@@ -2189,6 +2208,7 @@
     const joineryFinishes=new Map([
       [uprightCedar,{...exteriorTimber,base:true}],
       [crossTimber,{...exteriorTimber,axes:'xzy'}],
+      [walnut,{...exteriorTimber,axes:'zxy',scale:'vec3(1.58,.54,1.58)',wear:'.17'}],
       [rafterTimber,{...exteriorTimber,axes:'yxz'}],
       [slatWood,exteriorTimber],
       [gateWood,{...exteriorTimber,curved:true,wear:'.16',relief:'.00110'}],
@@ -2411,9 +2431,10 @@
       [[-1,.15],[-.78,.02],[-.47,.20],[0,.83],[.47,.20],[.78,.02],[1,.15]],
       [[-1,-.07],[-.62,.16],[-.38,.79],[.38,.79],[.62,.16],[1,-.07]],
       [[-1,-.12],[-.28,.29],[.49,.77],[1,1.02]],
+      [[-1,-.13],[-.32,.73],[.32,.73],[1,-.13]],
       Array.from({length:11},(_,i)=>{const x=i/5-1;return [x,.05+.82*Math.sqrt(1-x*x)]})
     ];
-    const roofOverhangs=[.42,.64,.63,.32,.53];
+    const roofOverhangs=[.42,.64,.63,.32,.49,.53];
     const lanternRoofs=profiles.map((profile,i)=>({
       top:galleryHeights[i]+.35+Math.max(...profile.map(([,y])=>y)),
       overhang:roofOverhangs[i]+.10
@@ -2470,19 +2491,22 @@
       }
     }
     const stations=[];
-    function photoGeometry(id,w,h){
-      const [ax,ay,aw,ah]=atlas.regions[id],geo=new T.PlaneGeometry(w,h),uv=geo.attributes.uv;
+    function photoGeometry(id,w,h,region=atlas.regions[id]){
+      const [ax,ay,aw,ah]=region,geo=new T.PlaneGeometry(w,h),uv=geo.attributes.uv;
       geo.setAttribute('pictureUV',uv.clone());
       for(let j=0;j<uv.count;j++)
-        uv.setXY(j,(ax+.5+uv.getX(j)*(aw-1))/2048,1-(ay+.5+(1-uv.getY(j))*(ah-1))/2048);
+        uv.setXY(j,(ax+.5+uv.getX(j)*(aw-1))/atlas.width,1-(ay+.5+(1-uv.getY(j))*(ah-1))/atlas.height);
       return geo;
     }
-    const pathMemories=[[5,2,1],[11,4,-1],[14,6,1],[2,8,-1]].map(([id,bend,side])=>{
+    // Hang a dated memory above a lantern at alternating bends.
+    const pathMemories=[[26,1,1],[27,2,-1],[28,4,1],[29,5,-1],[30,6,1],[31,8,-1]].map(([id,bend,side])=>{
       const [x,z]=trail[bend], [sx,sz]=trail[bend-1];
       const along=new T.Vector3(x-sx,0,z-sz).normalize();
       const across=new T.Vector3(-along.z,0,along.x).multiplyScalar(side);
-      const anchor=new T.Vector3(x,0,z).addScaledVector(along,1.55);
-      const [,,aw,ah]=atlas.regions[id];
+      const anchor=new T.Vector3(x,0,z).addScaledVector(along,-1.55);
+      const [ax,ay,aw,ah]=atlas.regions[id];
+      // Keep her face and paws clear of the feathered border in the 2011 print.
+      const region=id===26?[ax+aw*.23,ay,aw*.55,ah*.46]:atlas.regions[id];
       const material=new T.MeshBasicMaterial({
         map:atlasMap,transparent:true,depthWrite:false,toneMapped:false,opacity:0
       });
@@ -2498,8 +2522,8 @@
           diffuseColor.rgb=mix(diffuseColor.rgb*vec3(.84,.90,1.),vec3(.034,.061,.086),.14+.32*edge);
         `);
       };
-      const height=Math.min(2.9,4*ah/aw);
-      const picture=new T.Mesh(photoGeometry(id,height*aw/ah,height),material);
+      const aspect=region[2]/region[3],height=Math.min(2.9,4/aspect);
+      const picture=new T.Mesh(photoGeometry(id,height*aspect,height,region),material);
       picture.position.copy(anchor).addScaledVector(across,3.72);
       picture.position.y=2.26;
       picture.visible=false;
@@ -2507,7 +2531,7 @@
 
       const light={value:.24};
       const lamp=new T.Group();
-      lamp.position.copy(picture.position).addScaledVector(along,-.87);
+      lamp.position.copy(picture.position).addScaledVector(along,-1.27);
       lamp.position.y=.58;
       lamp.scale.setScalar(.88);
       const shade=candlePaper(new T.MeshBasicMaterial({map:paperMap,side:T.DoubleSide,toneMapped:false}),light);
@@ -2515,7 +2539,9 @@
       const halo=reflected(new T.Sprite(softGlow(lanternGlow.clone())));
       halo.position.y=.31;halo.scale.setScalar(1.3);lamp.add(halo);
       scene.add(lamp);
-      return {anchor,picture,light,lamp,halo,age:-1};
+      picture.userData.action={chapter:'years',id};
+      const stop=new T.Vector3(x,0,z).addScaledVector(along,-Math.min(6.4,.86*Math.hypot(x-sx,z-sz)));
+      return {anchor,picture,light,lamp,halo,id,bend,stop,age:-1};
     });
     function updatePathMemories(dt){
       const p=camera.position;
@@ -2525,13 +2551,18 @@
         if(arrival || distance>20)memory.age=-1;
         else if(memory.age>=0)memory.age=Math.min(memory.age+dt,8.3);
         else if(distance<13)memory.age=0;
-        const reveal=T.MathUtils.smoothstep(memory.age,0,1.2)*(1-T.MathUtils.smoothstep(memory.age,6.7,8.3));
+        const near=1-T.MathUtils.smoothstep(distance,7,13);
+        const reveal=near*(reduced.matches?1:T.MathUtils.smoothstep(memory.age,0,1.2));
         picture.visible=reveal>.001;
         picture.material.opacity=.92*reveal;
+        memory.year.material.opacity=reveal;
         light.value=.24+.93*reveal;
         halo.material.opacity=.10+.29*reveal;
         lamp.position.y=.58+(reduced.matches?0:.08*reveal);
-        if(picture.visible)picture.rotation.y=Math.atan2(p.x-picture.position.x,p.z-picture.position.z);
+        if(picture.visible){
+          picture.rotation.y=Math.atan2(p.x-picture.position.x,p.z-picture.position.z);
+          memory.year.scale.setScalar(Math.min(1.45,p.distanceTo(picture.position)/4.8));
+        }
       }
     }
     function frameBorder(w,h,profile,miter=0){
@@ -2578,7 +2609,7 @@
       const ctx=c.getContext('2d');ctx.fillStyle='#182c37';ctx.fillRect(0,0,768,120);
       ctx.strokeStyle='#a38962';ctx.lineWidth=3;ctx.strokeRect(6,6,756,108);
       ctx.fillStyle='#f5ddb3';ctx.font='italic 68px Georgia';ctx.textAlign='center';
-      ctx.fillText(room.name,384,83);
+      ctx.fillText(room.name,384,83,710);
       const texture=new T.CanvasTexture(c);texture.encoding=T.sRGBEncoding;
       const material=new T.MeshBasicMaterial({map:texture});
       const backing=.034;
@@ -2639,6 +2670,17 @@
         batch(pillow,cotton,x,.526,z,.54,.084,.36,angle);
       }
     }
+    const places=createRiverPlaces(T,{scene,reflected,batch,blockWalking,photoGeometry,atlasMap,
+      beam,trim,pillow,bolster,contact,poolGeo,cotton,sage,terry,fleece,frameOak,
+      darkTimber,crossTimber,walnut,pictureBrass,railFoot,linen,wallCapTop});
+    for(const memory of pathMemories){
+      const {picture,id}=memory;
+      const year=places.yearLabel(memorialPhotoDescriptions[id-1].split(' · ')[1]);
+      year.position.y=-picture.geometry.parameters.height*.37;
+      year.renderOrder=2;
+      picture.add(year);
+      memory.year=year;
+    }
     rooms.forEach((room,r)=>{
       const {x,z,width:w,depth:d}=room,h=galleryHeights[r];
       const wallReach=w/2-pavilionInset,entryReach=d/2-pavilionInset;
@@ -2661,15 +2703,17 @@
           stoneWall(false,wallX,from,to);
         }
         for(const dz of uprights){
-          galleryPost(wallX,z+dz,.29,.28,h);
-          batch(beam,darkTimber,wallX,h-.19,z+dz,.41,.17,.40);
+          // End the post inside the capital so it cannot poke through the narrower header.
+          const capitalY=headerBottom-.079;
+          galleryPost(wallX,z+dz,.29,.28,capitalY);
+          batch(beam,darkTimber,wallX,capitalY,z+dz,.41,.17,.40);
         }
         for(const dz of [-entryReach,entryReach]){
           const wing=wallReach-1.65;
           const wingX=x+side*(1.65+wing/2);
           const post=x+side*1.65;
-          stoneWall(true,z+dz,Math.min(post,wallX),Math.max(post,wallX),r===4 && dz<0?gateLedge:edge);
-          galleryPost(post,z+dz,.25,.27,h);
+          stoneWall(true,z+dz,Math.min(post,wallX),Math.max(post,wallX),room.moonGate && dz<0?gateLedge:edge);
+          galleryPost(post,z+dz,.25,.27,headerBottom+.012);
           batch(trim,postBand,post,h-.30,z+dz,.30,.078,.31);
           batch(poolGeo,contact,wingX,.008,z+dz-Math.sign(dz)*.141,wing,1,.42);
           // Extend both ends past the bearing faces so they seat in the post and header.
@@ -2696,7 +2740,7 @@
         lantern(x-1.22,h-.85,z+dz,.67,true,h+.48,headerBottom);
         lantern(x+1.22,h-.85,z+dz,.67,true,h+.48,headerBottom);
       }
-      if(r===4){
+      if(room.moonGate){
         const ring=moonGateGeometry(),dowel=new T.CylinderGeometry(.5,.5,1,16);
         for(const side of [-1,1]){
           addMoonGate(x+side*(wallReach+1.65)/2,z-entryReach,ring,dowel);
@@ -2723,7 +2767,8 @@
         const side=j%2?1:-1, count=Math.ceil((room.photos.length-(side===1?1:0))/2);
         const pz=z+d/2-(Math.floor(j/2)+.5)*d/count, px=x+side*(w/2-.39);
         const angle=-side*Math.PI/2,[,,aw,ah]=atlas.regions[id];
-        const ph=Math.min(1.72,2.48*ah/aw),pw=ph*aw/ah,mid=1.86;
+        const ph=room.furnished?(id===24?.65:1.17):Math.min(1.72,2.48*ah/aw);
+        const pw=ph*aw/ah,mid=room.furnished?(id===24?1.39:2.14):1.86;
         const backingX=px+.14*side;
         if(id===16 || id===8 || id===13)keepsake(id,side,px,pz);
         batch(beam,darkTimber,backingX,mid,pz,pw+.42,ph+.42,.16,angle);
@@ -2763,7 +2808,10 @@
         batch(pictureArm,pictureBrass,px,pictureY,pz,1,1,1,angle);
         batch(trim,frameScrew,px+.083*side,pictureY-.018,pz,.038,.130,.082);
         const pic=new T.Mesh(photoGeometry(id,pw,ph),photoMat);
+        // A two-component attribute supplies zero for the unused blend channel.
+        pic.geometry.setAttribute('pairedUV',pic.geometry.attributes.uv);
         pic.position.set(px-.037*side,mid,pz);pic.rotation.y=angle;pic.userData.index=stations.length;
+        if(room.furnished)places.furnish(id,stations.length,pic,pw,ph,side);
         scene.add(reflected(pic));portraits.push(pic);stations.push({x:px-side*3.55,z:pz,angle,room,width:pw});
         const lampX=px-side*.54,lampZ=pz+pw/2+.38;
         const glass=new T.Mesh(new T.PlaneGeometry(pw+.216,ph+.216),pictureGlass);
@@ -3064,7 +3112,7 @@
       }
     }
     lanternSpans.forEach(([[sx,sz],[x,z]],i)=>{
-      if(sz>=-75)return;
+      if(sz>trail[0][1])return;
       const length=Math.hypot(x-sx,z-sz),nx=(z-sz)/length,nz=(sx-x)/length;
       const cx=(x+sx)/2,cz=(z+sz)/2;
       lantern(cx+nx*2,.78,cz+nz*2,.83,true);
@@ -3099,7 +3147,11 @@
       batch(poolGeo,contact,chair.position.x,.006,chair.position.z,1.55,1,1.55);
     }
     // Leave the center of the landing clear for the approach and the reflection.
-    const benchX=ex-1.83,benchZ=ez-.82;
+    const benchX=ex-1.38,benchZ=ez-.82;
+    const windowPrint=places.byBench(benchX,benchZ);
+    const benchMemory={picture:windowPrint,id:32,stop:{x:ex,z:overlookEntranceZ+.85}};
+    const memories=[...pathMemories,benchMemory];
+    const interactive=[...portraits,...places.targets,...pathMemories.map(m=>m.picture)];
     blockWalking(benchX,benchZ,1.76,.62);
     batch(poolGeo,contact,benchX,.006,benchZ,2.34,1,1.17);
     for(const side of [-1,1]){
@@ -3471,7 +3523,7 @@
         pictureGlass.uniformsNeedUpdate=true;
       };
     }
-    const architectureMaterials=[cotton,sage,terry,fleece,stone,edge,bronze,plinth,linen,frameOak,photoMat,pictureMetal,pictureBrass,frameScrew,timber,blueTiles,
+    const architectureMaterials=[cotton,sage,terry,fleece,stone,edge,bronze,plinth,linen,frameOak,photoMat,pictureMetal,pictureBrass,frameScrew,timber,blueTiles,walnut,
       cedar,uprightCedar,crossTimber,rafterTimber,slatWood,gateWood,gateLedge,timberSocket,ironPeg,postBand,lanternIron,walkwayTrim,headerPlank,
       railWood,lowerRail,railFoot,railCap,plaster,darkTimber,mortar,boatPaint,boatInside,boatWood,boatPaddle,ropeMaterial];
     if(supportsShadows)shadowValues=riverShadows.uniforms(T,rooms,shadowLamps,moonDirection.value);
@@ -3673,7 +3725,10 @@
         if(reduced.matches)releaseAge=Math.max(releaseAge,releaseDuration);
         lanternArrival(releaseAge-releaseDuration,canReleaseLantern());
       }
-      water.material.uniforms.portraitLight.value=T.MathUtils.smoothstep(t,0,2)*(1-T.MathUtils.smoothstep(t,8.5,12.5));
+      // The sky portrait also appears in the mirror. Let the rising lanterns
+      // replace the projected portrait before the reflection becomes distinct.
+      const lanternFade=T.MathUtils.smoothstep(t,5.5,7.4);
+      water.material.uniforms.portraitLight.value=T.MathUtils.smoothstep(t,0,2)*(1-lanternFade);
       formation.visible=t>=5.5;
       if(!formation.visible){
         showReleasedLantern(false);
@@ -3702,7 +3757,7 @@
         matrix.position.set(T.MathUtils.lerp(from.x,x,settle),
           T.MathUtils.lerp((waterLevel-formation.position.y)/scale+from.y,y,settle),T.MathUtils.lerp(from.z,p.depth,settle));
         matrix.rotation.set(0,p.phase,.09*Math.sin(clock*.24+p.phase));
-        matrix.scale.setScalar(p.size*T.MathUtils.smoothstep(t,5.5,7.4)*distanceFade);
+        matrix.scale.setScalar(p.size*lanternFade*distanceFade);
         matrix.updateMatrix();shades.setMatrixAt(i,matrix.matrix);hoops.setMatrixAt(i,matrix.matrix);
         const glow=rippling?portraitRipple(i,rippleTime):0;
         matrix.position.y+=matrix.scale.x*.3;matrix.rotation.set(0,0,0);matrix.scale.multiplyScalar(1.52+2.7*glow);
@@ -4512,6 +4567,12 @@
         Math.abs(x-ex)<landingWidth/2 && Math.abs(z-ez)<=landingDepth/2;
     }
     function updateDockActions(){
+      const id=order[current],text=places.switchLabel(id);
+      const hideSwitch=!text || enlarge.hidden || guideRunning || flying || !!arrival || !!seat;
+      if(switchButton.hidden!==hideSwitch)switchButton.hidden=hideSwitch;
+      const hideCards=hideSwitch || id!==21 || !places.drawerOpen;
+      if(keepsakesButton.hidden!==hideCards)keepsakesButton.hidden=hideCards;
+      if(!hideSwitch && switchButton.textContent!==text)switchButton.textContent=text;
       const hidden=!canReleaseLantern() || seat!==null;
       const hideRelease=lanternReleased || hidden;
       if(releaseButton.hidden!==hideRelease)releaseButton.hidden=hideRelease;
@@ -4523,7 +4584,7 @@
       stopGuide();cancelLook();resetStick();held.clear();fastWalk=false;
       setSettingsOpen(false);
       topPanel.inert=walkPanel.inert=true;
-      standButton.hidden=false;
+      standButton.hidden=windowPhoto.hidden=false;
       dialog.classList.add('garden-seated');
       view.focus({preventScroll:true});
     }
@@ -4540,7 +4601,7 @@
       camera.position.copy(seat.position);
       yaw=seat.yaw;pitch=seat.pitch;seat=null;
       dialog.classList.remove('garden-seated');
-      standButton.hidden=true;
+      standButton.hidden=windowPhoto.hidden=true;
       topPanel.inert=walkPanel.inert=false;
       updateDockActions();
       display.wake();
@@ -4618,10 +4679,13 @@
       for(const point of route){
         if(point[1]<=overlookEntranceZ)break;
         if(point[1]>=center[1])continue;
+        const memory=pathMemories.find(m=>trail[m.bend]===point);
+        if(memory && memory.stop.z<center[1])guidePoints.push({...memory.stop,memory});
         addPoint(point);
         const entry=rooms.find(r=>point[1]===r.z+r.depth/2);
         if(entry && entry!==room)addPhotos(entry);
       }
+      if(benchMemory.stop.z<center[1])guidePoints.push({...benchMemory.stop,memory:benchMemory});
       addPoint([ex,overlookEntranceZ]);
       setGuide(true);
     }
@@ -4652,16 +4716,17 @@
       pitch=T.MathUtils.damp(pitch,tilt,4,dt);
     }
     function advanceGuide(dt){
-      const {x,z,photo}=guidePoints[guideTarget],p=camera.position;
+      const {x,z,photo,memory}=guidePoints[guideTarget],p=camera.position;
       const dx=x-p.x,dz=z-p.z,d=Math.hypot(dx,dz);
-      const print=portraits[photo]?.position;
+      const print=memory?.picture.position ?? portraits[photo]?.position;
       let heading=lookAheadHeading(p),tilt=.015;
       if(print){
         const fromPhoto=guidePoints[guideTarget-1]?.photo!==undefined;
         const focus=fromPhoto?1:1-T.MathUtils.smoothstep(d,.55,3.3);
         const photoHeading=Math.atan2(p.x-print.x,p.z-print.z);
         heading+=shortest(photoHeading-heading)*focus;
-        tilt=T.MathUtils.lerp(tilt,Math.atan2(print.y-p.y,Math.hypot(print.x-p.x,print.z-p.z)),focus);
+        const aimY=stations[photo]?.room.furnished?1.52:print.y;
+        tilt=T.MathUtils.lerp(tilt,Math.atan2(aimY-p.y,Math.hypot(print.x-p.x,print.z-p.z)),focus);
       }else{
         let turn=0,focus=0;
         for(const {picture} of pathMemories){
@@ -4685,9 +4750,11 @@
       }
       if(print){
         if(Math.abs(shortest(heading-yaw))>.012 || Math.abs(guideTurnRate)>.06 || Math.abs(pitch-tilt)>.015)return;
-        if(current!==photo || enlarge.hidden)select(photo);
+        if(memory)showYear(memory.id);
+        else if(current!==photo || enlarge.hidden)select(photo);
         guideLookTime+=dt;
-        if(guideLookTime<(cinematic?8:5))return;
+        const pause=memory && memory!==benchMemory?(cinematic?4:2.5):(cinematic?8:5);
+        if(guideLookTime<pause)return;
         guideMoveTime=0;
       }
       guideLookTime=0;
@@ -4715,10 +4782,9 @@
       }else{
         const stop=stations[index];
         camera.position.set(stop.x,1.62,stop.z);
-        yaw=stop.angle;pitch=.055;select(index);
+        yaw=stop.angle;pitch=stop.room.furnished?-.03:.055;select(index);
       }
-      updateDockActions();
-      stopGuide();updatePathMemories(0);camera.rotation.set(pitch,yaw,0,'YXZ');
+      stopGuide();updateDockActions();updatePathMemories(0);camera.rotation.set(pitch,yaw,0,'YXZ');
       if(redraw)draw();
     }
     function remember(){
@@ -4814,10 +4880,28 @@
       if(lastLocation===detail && enlarge.hidden)return;
       lastLocation=detail;locationEl.textContent=title;captionEl.textContent=detail;enlarge.hidden=true;
     }
+    function showYear(id){
+      current=finalIndex;
+      if(!enlarge.hidden && enlarge.dataset.photo===String(id))return;
+      locationEl.textContent=id===32?'Beside the bench':'Along the river';
+      captionEl.textContent=memorialPhotoDescriptions[id-1];
+      enlarge.hidden=false;
+      enlarge.dataset.open='years';
+      enlarge.dataset.photo=id;
+      enlarge.textContent='View photo';
+    }
     function updateLocation(p){
       const room=riverWalk.roomAt(p.x,p.z);
+      if(!room && p.z<trail[0][1] && !arrival){
+        for(const {picture,id} of memories){
+          const dx=picture.position.x-p.x,dz=picture.position.z-p.z,d=Math.hypot(dx,dz);
+          if(picture.visible && d<9 && -Math.sin(yaw)*dx-Math.cos(yaw)*dz>.87*d){
+            showYear(id);return;
+          }
+        }
+      }
       if(elapsed>=0 && Math.hypot(p.x-ex,p.z-ez)<5){
-        if(current!==finalIndex || enlarge.hidden)select(finalIndex);
+        if(current!==finalIndex || enlarge.hidden || enlarge.dataset.photo!=='1')select(finalIndex);
       }else if(room){
         let best=-Infinity,nearest=-1;
         stations.forEach((s,i)=>{
@@ -4859,11 +4943,21 @@
       }
       updatePathMemories(Math.min(.18,dt));
       if(!flying && !guideLookTime)updateLocation(p);
+      camera.rotation.set(pitch,yaw,0,'YXZ');
+      places.update(Math.min(.18,dt),camera,reduced.matches,guideRunning);
+      if(!enlarge.hidden && enlarge.dataset.open==='places'){
+        const id=places.shown(order[current]);
+        if(enlarge.dataset.photo!==String(id)){
+          enlarge.dataset.photo=id;
+          enlarge.textContent=memorialPhotoMemories.has(id)?'Photo & memory':'View photo';
+          captionEl.textContent=memorialPhotoDescriptions[id-1];
+        }
+      }
       const reading=guideRunning && guideLookTime>.15;
       if(dialog.classList.contains('garden-reading')!==reading)dialog.classList.toggle('garden-reading',reading);
       ambience.listen(p,yaw,!flying && Boolean(riverWalk.roomAt(p.x,p.z)),boatBerth,time);
       updateDockActions();
-      camera.rotation.set(pitch,yaw,0,'YXZ');updateLanterns(time);updateRowboat(nightTime.value);
+      updateLanterns(time);updateRowboat(nightTime.value);
       draw();
     }
     function photoAt(clientX,clientY){
@@ -4872,8 +4966,12 @@
       caster.setFromCamera({x:2*x/width-1,y:1-2*y/height},camera);
       if(x<0 || x>=width || y<0 || y>=height)return null;
       photoHits.length=0;
-      const hit=caster.intersectObjects(portraits,false,photoHits).find(hit=>hit.object.visible && hit.distance<9);
-      return hit ? hit.object.userData.index : null;
+      const hit=caster.intersectObjects(interactive,false,photoHits).find(({object,distance})=>{
+        if(distance>9)return false;
+        for(let node=object;node;node=node.parent)if(!node.visible)return false;
+        return true;
+      });
+      return hit ? hit.object.userData.action ?? {index:hit.object.userData.index} : null;
     }
     function updatePhotoCursor(){
       const clickable=hover && !drag && !arrival && !viewer.open && photoAt(hover.x,hover.y)!==null;
@@ -4886,6 +4984,10 @@
       updatePhotoCursor();
     }
     guide.addEventListener('click',()=>follow());
+    switchButton.addEventListener('click',()=>{
+      places.switchPhoto(order[current]);
+      updateDockActions();
+    });
     sitButton.addEventListener('click',sit);
     standButton.addEventListener('click',stand);
     canvas.addEventListener('pointerdown',e=>{
@@ -4924,13 +5026,19 @@
         return;
       }
       if(!drag.moved){
-        let index=photoAt(e.clientX,e.clientY);
-        if(elapsed>0 && Math.hypot(camera.position.x-ex,camera.position.z-ez)<4 &&
+        let hit=photoAt(e.clientX,e.clientY);
+        if(!hit && elapsed>0 && Math.hypot(camera.position.x-ex,camera.position.z-ez)<4 &&
            caster.ray.intersectPlane(waterPlane,poolHit) && poolHit.z<ez-2.35){
           poolHit.project(poolView);
-          if(poolHit.x**2+poolHit.y**2<.85 && poolHit.z<1)index=finalIndex;
+          if(poolHit.x**2+poolHit.y**2<.85 && poolHit.z<1)hit={index:finalIndex};
         }
-        if(index!==null){select(index);enlarge.focus();enlarge.click()}
+        if(hit?.switchId)places.switchPhoto(hit.switchId);
+        else if(hit?.chapter)openMemorialViewer(hit.chapter,hit.id);
+        else if(hit){
+          select(hit.index);
+          enlarge.dataset.photo=places.shown(order[current]);
+          enlarge.focus();enlarge.click();
+        }
       }
       drag=null;
       updatePhotoCursor();
@@ -5028,7 +5136,7 @@
     garden?.stand();
     if(quiet())setQuiet(false);
     quietButton.hidden=aoControl.parentElement.hidden=cloudsControl.parentElement.hidden=true;
-    sitButton.hidden=true;
+    sitButton.hidden=switchButton.hidden=keepsakesButton.hidden=true;
     dialog.classList.remove('garden-guided','garden-paused','garden-reading');
     captureButton.hidden=capControl.parentElement.hidden=exposureControl.parentElement.hidden=scaleControl.parentElement.hidden=true;
     dialog.querySelector('#garden-hdr-option').hidden=true;
@@ -5050,7 +5158,7 @@
     const textureLoader=new THREE.TextureLoader();
     const atlasData=typeof gardenAtlas!=='undefined'?Promise.resolve(gardenAtlas):new Promise((resolve,reject)=>{
       const script=document.createElement('script');
-      script.src='garden-atlas.js';
+      script.src='garden-atlas.js?v=favorite-places';
       script.onload=()=>typeof gardenAtlas==='undefined'
         ? reject(new Error('Offline photo atlas unavailable')):resolve(gardenAtlas);
       script.onerror=()=>reject(new Error('Offline photo atlas unavailable'));
@@ -5112,7 +5220,7 @@
     lanternReleased=lanternArrived=false;
     music.volume=musicLevel;
     showPartingLines(false);
-    sitButton.hidden=true;
+    sitButton.hidden=switchButton.hidden=keepsakesButton.hidden=true;
     releaseButton.hidden=true;
     releaseStatus.textContent='';
     fallbackLantern.hidden=true;
@@ -5235,6 +5343,7 @@
       if(e.code==='KeyP' && !captureButton.hidden){e.preventDefault();captureButton.click();return}
     }
     if(settings.contains(e.target))return;
+    if(e.target===windowPhoto && (e.code==='Space' || e.code==='Enter'))return;
     if(!standButton.hidden && (keys[e.code] || e.code==='Space' || e.code==='Enter')){
       e.preventDefault();
       garden.stand();

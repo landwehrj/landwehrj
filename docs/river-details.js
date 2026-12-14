@@ -22,10 +22,10 @@ function addRiverTracks(T,painted,batch,plane){
   });
   const ink=new T.MeshBasicMaterial({map,transparent:true,opacity:.63,depthWrite:false,
     polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
-  const {bridges,bridgePoint,end}=riverWalk;
+  const {bridges,bridgePoint,end,rooms,trail}=riverWalk;
   bridges.forEach((span,index)=>{
     if(span.length<4)return;
-    const late=span.sz<-77;
+    const late=span.sz<=trail[0][1];
     if(late && index%2===0)return;
     const count=late?3:6;
     const heading=Math.atan2(span.sx-span.x,span.sz-span.z);
@@ -37,6 +37,12 @@ function addRiverTracks(T,painted,batch,plane){
       batch(plane,ink,x,.002,z,.1,1,.106,heading+.12*side+.07*Math.sin(i+index));
     }
   });
+  // A short detour from the walkway leads to the tucked-away drawer.
+  const room=rooms.find(r=>r.furnished);
+  for(let i=0;i<10;i++){
+    const side=i%2?1:-1;
+    batch(plane,ink,room.x-.21-i*.215,.003,room.z+1.23-i*.36+.065*side,.13,1,.14,.52+.13*side);
+  }
   for(const side of [-1,1]){
     batch(plane,ink,end[0]+side*.066,.002,end[1]-1.98+side*.013,.10,1,.106,-side*.11);
   }

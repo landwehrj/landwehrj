@@ -11,9 +11,9 @@ DOCS = Path(__file__).resolve().parents[1] / 'docs'
 def photo_atlas():
     # A local file URL cannot be uploaded directly to a WebGL texture. Pack the
     # reduced photographs once. The album still opens the full-resolution files.
-    atlas = np.zeros((2048, 2048, 3), np.uint8)
+    atlas = np.zeros((4096, 2048, 3), np.uint8)
     regions = {}
-    for i in range(17):
+    for i in range(34):
         path = DOCS / f'photos/{i+1:02}.webp'
         w, h = map(int, subprocess.check_output(['magick', 'identify', '-format', '%w %h', str(path)]).split())
         k = min(500/w, 393/h, 1)
@@ -23,9 +23,10 @@ def photo_atlas():
         x, y = i%4*512+5, i//4*409+5
         atlas[y:y+height,x:x+width] = np.frombuffer(pixels,np.uint8).reshape(height,width,3)
         regions[i+1] = [x,y,width,height]
-    jpg = subprocess.check_output(['magick','-size','2048x2048','-depth','8','rgb:-',
+    jpg = subprocess.check_output(['magick','-size','2048x4096','-depth','8','rgb:-',
                                    '-quality','85','jpeg:-'],input=atlas.tobytes())
-    data = dict(regions=regions, image='data:image/jpeg;base64,'+base64.b64encode(jpg).decode())
+    data = dict(width=atlas.shape[1], height=atlas.shape[0], regions=regions,
+                image='data:image/jpeg;base64,'+base64.b64encode(jpg).decode())
     (DOCS/'garden-atlas.js').write_text('const gardenAtlas = '+json.dumps(data,separators=(',',':'))+';\n')
 
 

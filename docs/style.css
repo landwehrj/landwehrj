@@ -44,7 +44,7 @@ h1 em{font-weight:normal;color:var(--accent)}
 .dedication{font:normal clamp(18px,1.5vw,23px)/1.42 var(--serif);margin:24px 0 22px;color:var(--dedication)}
 .primary{display:inline-flex;align-items:center;gap:24px;padding:11px 20px;background:var(--button);color:var(--button-text);border-radius:5px;font-size:14px;font-weight:550}
 .primary:hover{background:var(--button-hover)}
-.primary span,.textbutton span{font-size:1.18em}
+.primary span,.textbutton [aria-hidden]{font-size:1.18em}
 .vignette{min-width:0;position:relative}
 #stage{position:relative;width:100%;aspect-ratio:1.47;isolation:isolate;touch-action:pan-y}
 #stage canvas,.poster{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:contain}
@@ -58,12 +58,13 @@ h1 em{font-weight:normal;color:var(--accent)}
 .album{border-top:1px solid var(--line);padding:27px 0 55px;scroll-margin-top:16px}
 .sectionhead,.dialoghead,.controls,footer{display:flex;align-items:center;justify-content:space-between;gap:14px}
 h2{font:normal clamp(27px,2.8vw,40px)/1.15 var(--serif);letter-spacing:-.045em}
-.textbutton{font-size:13px;padding:7px 0;white-space:nowrap}.textbutton span{padding-left:6px}
-.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:23px}
+.textbutton{font-size:13px;padding:7px 0;white-space:nowrap}.textbutton [aria-hidden]{padding-left:6px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);align-items:start;gap:30px 24px;margin-top:23px}
 .card{text-align:left;min-width:0;padding:0}
 .print{padding:5px;border:1px solid var(--print-border);background:var(--print);box-shadow:0 3px 7px var(--print-shadow)}
 .print img{display:block;width:100%;aspect-ratio:1.95;object-fit:cover}
-.card:first-child img{object-position:50% 38%}
+.card:first-child img{object-position:50% 20%}
+.card[data-open="discoveries"] img{object-position:top}
 .card span{display:block;margin:12px 0 1px;font:normal 23px var(--serif);letter-spacing:-.03em}
 .card:hover span{text-decoration:underline;text-underline-offset:4px}
 .card small{font-size:13px;color:var(--muted)}
@@ -302,9 +303,9 @@ figcaption{font:18px/1.45 var(--serif);margin:12px 0;min-height:1.5em}
 .photo-edition .intro em::before{content:" "}
 .photo-edition #desk section{border-top:1px solid var(--line);padding:32px 0 42px}
 .album-prints{display:grid;grid-template-columns:repeat(6,1fr);gap:28px 20px;margin-top:24px}
-.album-prints button{grid-column:span 2;padding:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;font:17px/1.35 var(--serif)}
+.album-prints button{grid-column:span 2;padding:0;display:flex;flex-direction:column;align-items:center;gap:12px;font:17px/1.35 var(--serif);text-wrap:balance}
 .album-prints button:nth-last-child(2):nth-child(3n+1),.album-prints button:last-child:nth-child(3n+2){grid-column:span 3}
-.album-prints button:only-child{grid-column:1/-1;width:min(100%,620px);justify-self:center}
+.album-prints button:last-child:nth-child(3n+1){grid-column:1/-1;width:min(100%,620px);justify-self:center}
 .album-prints img{width:100%;aspect-ratio:4/3;object-fit:contain;background:var(--print);padding:6px;border:1px solid var(--print-border);box-shadow:0 4px 12px var(--print-shadow)}
 .album-prints button:hover img{border-color:var(--accent)}
 .album-verse{color:var(--dedication);font:500 clamp(24px,3vw,32px)/1.24 Caveat,cursive;margin-top:36px}
@@ -325,9 +326,9 @@ figcaption{font:18px/1.45 var(--serif);margin:12px 0;min-height:1.5em}
 #memorial.garden-guided .garden-top-controls{grid-column:3}
 #memorial.garden-tribute .garden-bottom{visibility:hidden}
 #memorial.garden-seated :is(.garden-top,.garden-bottom,#garden-fps){visibility:hidden;opacity:0;transition:opacity .8s,visibility .8s}
-#garden-stand{position:absolute;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));animation:garden-stand-out 1.2s 4s both}
-#garden-stand:focus-visible,#garden-stand:hover{animation:none}
-@keyframes garden-stand-out{to{opacity:0}}
+#garden-stand,#garden-window-photo{position:absolute;top:max(14px,env(safe-area-inset-top))}
+#garden-stand{right:max(14px,env(safe-area-inset-right))}
+#garden-window-photo{left:max(14px,env(safe-area-inset-left))}
 #memorial.garden-seated canvas{cursor:pointer}
 @container (max-width:440px){
   #memorial .dock-actions :is(#garden-release,#garden-sit){font-size:13px;padding-inline:12px;min-height:44px}
@@ -338,7 +339,7 @@ figcaption{font:18px/1.45 var(--serif);margin:12px 0;min-height:1.5em}
   #memorial.garden-tribute #garden-fallback-status{display:none}
 }
 @media(prefers-reduced-motion:reduce){
-  #garden-farewell,#garden-farewell em,#garden-stand{animation:none}
+  #garden-farewell,#garden-farewell em{animation:none}
   #memorial.garden-seated :is(.garden-top,.garden-bottom,#garden-fps){transition:none}
 }
 
@@ -364,9 +365,9 @@ figcaption{font:18px/1.45 var(--serif);margin:12px 0;min-height:1.5em}
   .garden-actions button{padding-inline:5px}
 }
 @media(prefers-reduced-motion:no-preference){
-  .garden-top,.garden-bottom,.garden-caption,.garden-movement,.garden-thumbstick,#garden-fps{transition:opacity .55s}
+  .garden-top,.garden-bottom,.garden-caption,.garden-movement,.garden-thumbstick,#garden-fps,#garden-stand,#garden-window-photo{transition:opacity .55s}
 }
-#memorial.garden-idle :is(.garden-top,#garden-fps),
+#memorial.garden-idle :is(.garden-top,#garden-fps,#garden-stand,#garden-window-photo),
 #memorial.garden-idle:not(.garden-guided) .garden-bottom,
 #memorial.garden-idle.garden-guided .garden-movement,
 #memorial.garden-guided:not(.garden-reading) .garden-caption{opacity:0}
