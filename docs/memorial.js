@@ -99,12 +99,13 @@ const openMemorialViewer = (() => {
     // Keep the photo edition independent of WebGL, the desk model and river audio.
     // Fetch in parallel, executing in dependency order after the DOM is ready.
     for (const src of [
-      'vendor/three.min.js', 'coat.js', 'desk.js?v=river-evening', 'river-walk.js?v=favorite-places',
-      'river-shore.js?v=outer-groves', 'river-portrait.js?v=refined-finale',
+      'vendor/three.min.js', 'coat.js', 'desk.js?v=chair-back', 'river-walk.js?v=favorite-places',
+      'river-shore.js?v=lantern-drift', 'river-portrait.js?v=refined-finale',
       'river-sounds.js?v=soaked', 'river-audio.js?v=river-evening',
       'river-gi.js?v=bridge-joins', 'river-shadows.js?v=raster-shadow-full',
       'river-display.js?v=taskbar-bounds', 'river-wildlife.js?v=lake-glints', 'river-details.js?v=favorite-places', 'river-ao.js',
-      'river-sky.js?v=silver-path', 'river-places.js?v=print-switch', 'garden.js?v=portrait-fade'
+      'river-sky.js?v=silver-path', 'river-furniture.js?v=chair-back',
+      'river-places.js?v=chair-back', 'garden.js?v=lantern-drift'
     ]) {
       const script = document.createElement('script');
       script.async = false;

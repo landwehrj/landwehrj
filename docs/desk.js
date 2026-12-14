@@ -1,5 +1,4 @@
 // A small orthographic diorama. Render only when it changes.
-let emptyDeskChair;
 (() => {
   const stage = document.querySelector('#stage');
   if (!window.THREE) return;
@@ -337,9 +336,6 @@ let emptyDeskChair;
     stroke(arm,[[side*.102,.002,-.48],[side*.116,.0,-.02],[side*.102,.006,.46]],.006,'#484745');
     stroke(chair,[[side*.89,.93,-.40],[side*.99,1.10,-.34],[side*1.02,1.37,-.24]],.059,'#505053');
   }
-
-  // Save the empty seat for the river overlook before adding its occupant.
-  emptyDeskChair=chair.clone();
 
   // Reconstruct the chair pose in the camera frame used to trace photo 17.
   // Moving a point along the viewing ray adds depth without moving its marking.

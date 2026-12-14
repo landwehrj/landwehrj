@@ -1,14 +1,12 @@
 // Physical keepsakes use the gallery's existing materials and photo atlas.
 function createRiverPlaces(T,{scene,reflected,batch,blockWalking,photoGeometry,atlasMap,
-  beam,trim,pillow,bolster,contact,poolGeo,cotton,sage,terry,fleece,frameOak,
-  darkTimber,crossTimber,walnut,pictureBrass,railFoot,linen,wallCapTop}){
+  beam,trim,contact,poolGeo,furniture,frameOak,frameBorder,uprightCedar,
+  darkTimber,crossTimber,walnut,linen,wallCapTop}){
   const targets=[],pairs=new Map();
   const cardMaterial=new T.MeshBasicMaterial({map:atlasMap,color:0xcccccc,toneMapped:false});
   const proxy=new T.MeshBasicMaterial({visible:false});
   const hitBox=new T.BoxGeometry();
-  const handle=new T.SphereGeometry(.036,20,12);
-  const rosette=new T.CylinderGeometry(.049,.053,.012,24).rotateX(Math.PI/2);
-  const post=new T.CylinderGeometry(.5,.5,1,24);
+  const drawerPrints=[];
   const drawer=new T.Group();
   let slide=0;
 
@@ -81,11 +79,35 @@ function createRiverPlaces(T,{scene,reflected,batch,blockWalking,photoGeometry,a
     ctx.fillText('⇄',256,64,88);
     return plate;
   }
-  // A small mounted print. Its backing and photo move together with the drawer.
-  function print(parent,id,w,h,x,y,z,angle,tilt,chapter){
+  // The mat shader uses coordinates relative to the print, even on its bevel.
+  const matBoard=trim.clone(),boardPos=matBoard.attributes.position;
+  const paperUV=new T.BufferAttribute(new Float32Array(boardPos.count*2),2);
+  for(let i=0;i<boardPos.count;i++)paperUV.setXY(i,boardPos.getX(i)+.5,boardPos.getY(i)+.5);
+  matBoard.setAttribute('pictureUV',paperUV);
+  function print(parent,id,w,h,x,y,z,angle,tilt,chapter,border=0){
     const mount=new T.Group();
+    if(border){
+      // Stand the front bevel on the support, accounting for the lean.
+      const profile=[[border-.002,-.014],[border,-.011],[border,.010],
+        [border-.003,.014],[.016,.014],[.013,.010],[.013,.006],[.020,.006],[.020,-.014]];
+      mount.add(reflected(new T.Mesh(frameBorder(w,h,profile,.00025),frameOak)));
+      const rise=(h/2+border)*Math.cos(tilt)-.010*Math.sin(tilt)-.0004;
+      y+=rise;
+      // The back is visible from the bench. Seat the folding support on
+      // the same plane as the bottom rail, regardless of the frame size.
+      const panel=reflected(new T.Mesh(trim,walnut));
+      panel.scale.set(w+.042,h+.042,.006);
+      panel.position.z=-.010;
+      const footZ=-.014-rise*.69;
+      const footY=(-rise+Math.sin(tilt)*footZ+.002)/Math.cos(tilt);
+      const support=reflected(new T.Mesh(trim,uprightCedar));
+      support.position.set(0,footY*.5,(footZ-.014)*.5);
+      support.rotation.x=Math.atan2(-.014-footZ,-footY);
+      support.scale.set(w*.18,Math.hypot(footY,footZ+.014),.010);
+      mount.add(panel,support);
+    }
     mount.position.set(x,y,z);mount.rotation.set(tilt,angle,0,'YXZ');
-    const back=reflected(new T.Mesh(trim,linen));
+    const back=reflected(new T.Mesh(matBoard,linen));
     back.scale.set(w+.045,h+.045,.014);
     const pic=target(new T.Mesh(photoGeometry(id,w,h),cardMaterial),{id,chapter});
     pic.position.z=.008;
@@ -126,43 +148,19 @@ function createRiverPlaces(T,{scene,reflected,batch,blockWalking,photoGeometry,a
     }
     if(id===18){
       const cx=front(.78);
-      shadow(.78,1.68,1.55);
       blockWalking(cx,z,1.18,1.26);
       area(cx,.66,z,1.08,1.32,1.14,action);
-      if(typeof emptyDeskChair!=='undefined' && emptyDeskChair){
-        const chair=emptyDeskChair.clone();
-        chair.scale.setScalar(.44);chair.position.set(cx,-.019,z);chair.rotation.y=angle-.28;
-        chair.traverse(obj=>{
-          if(!obj.isMesh)return;
-          const tint=obj.material.color;
-          obj.material=tint.r>.68?cotton:tint.g>tint.r?sage:tint.r>.08?terry:railFoot;
-          reflected(obj);
-        });
-        scene.add(chair);
-      }else{
-        piece(beam,frameOak,.78,.4,0,1.02,.09,.87);
-        piece(pillow,sage,.78,.53,0,1.03,.23,.89);
-        piece(pillow,cotton,.38,.86,0,1.03,.89,.2);
-        for(const a of [-.39,.39])for(const b of [.46,1.1])piece(beam,frameOak,b,.2,a,.085,.4,.085);
-      }
+      furniture.chair(cx,z,angle-.28,true);
     }else if(id===19){
-      // A sisal post with a lower step and a carpeted upper basket.
       shadow(.73,1.65,1.29);
       blockWalking(front(.73),z,.91,1.31);
-      piece(trim,terry,.73,.055,0,1.23,.11,.79);
-      for(const sign of [-1,1]){
-        const height=sign<0?.56:.99;
-        piece(post,fleece,.73,.11+height/2,sign*.31,.173,height,.173);
-        for(const lift of [.014,height-.014])
-          piece(post,terry,.73,.11+lift,sign*.31,.18,.028,.18);
-      }
-      piece(trim,fleece,.73,.7,-.32,.59,.075,.55);
-      piece(pillow,fleece,.73,1.1,.22,.85,.17,.78);
-      piece(bolster,fleece,.73,1.2,.22,.88,.73,.8);
-      piece(pillow,terry,.73,1.18,.22,.59,.11,.5);
-      area(front(.73),.73,z+.2,.72,1.21,.84,action);
-      area(front(.73),.41,z-.34,.61,.72,.54,action);
-      print(scene,33,.32,.18,front(.87),.85,z-.34,angle,-.33,'discoveries');
+      furniture.tower(front(.73),z,angle);
+      // Separate the tall post and the bowl so the small print on the
+      // step remains selectable when approaching from the side.
+      area(front(.73),1.085,z+.24,.73,.27,.755,action);
+      area(front(.73),.535,z+.24,.2,.88,.2,action);
+      area(front(.73),.40,z-.34,.59,.68,.54,action);
+      print(scene,33,.32,.18,front(.87),.743,z-.34,angle,-.33,'discoveries',.027);
     }else if(id===21){
       // The upper drawer slides into the room. Reserve its full travel for walking.
       blockWalking(front(.84),z,1.34,1.72);shadow(.69,2.29,1.67);
@@ -172,8 +170,9 @@ function createRiverPlaces(T,{scene,reflected,batch,blockWalking,photoGeometry,a
         batch(trim,walnut,front(.62),.58,z+side*a,.86,.107,.78,angle,Math.PI/2);
       }
       piece(beam,darkTimber,.57,.435,0,1.44,.55,.69);
+      piece(trim,walnut,.616,.171,0,1.598,.02,.842);
       piece(trim,walnut,.62,.146,0,1.63,.06,.83);
-      piece(trim,walnut,.62,.991,0,1.64,.035,.83);
+      piece(trim,walnut,.62,.991,0,1.64,.029,.83);
       piece(trim,walnut,.62,1.038,0,1.72,.079,.89);
       drawer.position.set(front(1.02),.85,z);drawer.rotation.y=angle;scene.add(drawer);
       function part(geo,mat,u,v,d,w,h,depth){
@@ -182,29 +181,35 @@ function createRiverPlaces(T,{scene,reflected,batch,blockWalking,photoGeometry,a
         return mesh;
       }
       // Identical bevels, inset borders and brass hardware on all three fronts.
+      const handles=furniture.pulls();
       for(const row of [.302,.576,.85]){
         const moving=row===.85;
-        function face(geo,mat,u,d,w,h,depth){
-          if(moving)return part(geo,mat,u,0,d,w,h,depth);
-          piece(geo,mat,1.02+d,row,u,w,h,depth);
+        function face(geo,mat,u,d,w,h,depth,v=0){
+          if(moving)return part(geo,mat,u,v,d,w,h,depth);
+          piece(geo,mat,1.02+d,row+v,u,w,h,depth);
         }
         const panel=face(trim,walnut,0,-.045,1.35,.24,.09);
         if(moving)target(panel,{switchId:id});
         face(trim,darkTimber,0,.001,1.267,.187,.008);
         face(beam,walnut,0,.008,1.25,.174,.017);
-        for(const a of [-.43,.43]){
-          face(rosette,pictureBrass,a,.021,1,1,1);
-          face(handle,pictureBrass,a,.049,1.06,1.06,.93);
+        for(const sign of [-1,1]){
+          face(trim,walnut,0,.018,1.22,.016,.015,sign*.077);
+          face(trim,walnut,sign*.607,.018,.016,.145,.015);
+        }
+        if(moving)drawer.add(handles);
+        else{
+          const pull=handles.clone();
+          pull.position.set(front(1.02),row,z);pull.rotation.y=angle;scene.add(pull);
         }
       }
       part(trim,darkTimber,0,-.1,-.34,1.32,.05,.57);
       for(const a of [-1,1]){
         part(trim,walnut,a*.64,0,-.34,.041,.224,.57);
       }
-      part(pillow,sage,0,-.015,-.32,1.23,.13,.48);
+      furniture.foldedClothes(drawer);
       for(const a of [-1,1]){
         const card=print(drawer,a<0?23:34,.4,.225,.277*a,.08,-.262,.14*a,-1.46,'discoveries');
-        card.visible=false;
+        drawerPrints.push(card);card.visible=false;
       }
       area(front(.69),.58,z,.8,1,1.58,{switchId:id});
     }else if(id===24){
@@ -212,15 +217,20 @@ function createRiverPlaces(T,{scene,reflected,batch,blockWalking,photoGeometry,a
       const top=3.46,sill=wallCapTop+.038;
       for(const a of [-1.74,-.98,.98,1.74])
         piece(trim,darkTimber,-.09,(top+sill)/2,a,.073,top-sill,.106);
-      for(const b of [2.31,3.05,top])piece(trim,crossTimber,-.09,b,0,3.54,.064,.112);
-      piece(trim,frameOak,.15,sill,0,3.59,.074,.59);
-      piece(pillow,sage,.82,.19,0,1.51,.38,.75);
-      piece(pillow,cotton,.81,.371,.11,1.23,.158,.68);
-      blockWalking(front(.82),z,.78,1.53);
-      shadow(.82,2.06,1.13);
-      area(front(.71),.29,z,.92,.57,1.6,action);
+      for(const b of [2.31,3.05,top])piece(trim,walnut,-.09,b,0,3.54,.064,.112);
+      piece(trim,walnut,.15,sill,0,3.59,.074,.59);
+      for(const sign of [-1,1]){
+        for(const d of [.527,1.112])piece(beam,uprightCedar,d,.182,sign*.719,.095,.364,.095);
+        piece(trim,crossTimber,.82,.292,sign*.719,.069,.145,.64);
+      }
+      piece(trim,walnut,1.107,.297,0,1.43,.125,.063);
+      piece(beam,walnut,.82,.37,0,1.69,.087,.756);
+      furniture.windowSeat(front(.82),z,angle);
+      blockWalking(front(.82),z,.81,1.69);
+      shadow(.82,2.13,1.23);
+      area(front(.71),.306,z,.96,.612,1.65,action);
       area(front(.01),1.96,z,.15,2.44,3.5,action);
-      print(scene,25,.44,.33,front(.24),1.08,z+1.26,angle,-.18,'places');
+      print(scene,25,.44,.33,front(.24),sill+.037,z+1.26,angle,-.18,'places',.030);
       badge('2019',.455,sill,0,.45);
     }
   }
@@ -231,11 +241,9 @@ function createRiverPlaces(T,{scene,reflected,batch,blockWalking,photoGeometry,a
     blockWalking(tx,tz,.85,.52);
     batch(poolGeo,contact,tx,.006,tz,1.09,1,.88);
     for(const a of [-.20,.30])for(const b of [-.17,.17])
-      batch(beam,frameOak,tx+a,.293,tz+b,.059,.586,.059);
-    batch(trim,crossTimber,tx,.604,tz,.87,.069,.52);
-    const card=print(scene,32,.69,.5175,tx,.93,tz,.42,-.16,'years');
-    const back=reflected(new T.Mesh(trim,frameOak));
-    back.position.z=-.03;back.scale.set(.78,.61,.045);card.add(back);
+      batch(beam,uprightCedar,tx+a,.293,tz+b,.059,.586,.059);
+    batch(trim,walnut,tx,.604,tz,.87,.069,.52);
+    const card=print(scene,32,.69,.5175,tx,.6385,tz,.42,-.16,'years',.045);
     const plaque=label('April 2026',.42,.1);
     plaque.position.set(tx,.596,tz+.265);scene.add(plaque);
     area(tx,.67,tz,.86,1.18,.5,{chapter:'years',id:32});
@@ -258,7 +266,7 @@ function createRiverPlaces(T,{scene,reflected,batch,blockWalking,photoGeometry,a
       if(id===21){
         slide=reduced?Number(reveal):T.MathUtils.damp(slide,Number(reveal),6,dt);
         drawer.position.x=pic.position.x+1.02+.49*slide;
-        for(const child of drawer.children)if(child.isGroup)child.visible=slide>.24;
+        for(const card of drawerPrints)card.visible=slide>.24;
       }
       const progress=reduced || away?Number(reveal):
         T.MathUtils.clamp(pair.progress+(reveal?dt:-dt)/.72,0,1);

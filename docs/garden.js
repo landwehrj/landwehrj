@@ -98,7 +98,7 @@
   const walkDirections=directions.textContent;
   const captionEl = document.querySelector('#garden-caption');
   const locationEl = document.querySelector('#garden-count');
-  let current = 0, garden, gardenAssets, opening, frame = 0, previousTime = 0;
+  let current = 0, garden, gardenBuild, gardenAssets, opening, frame = 0, previousTime = 0;
   let fpsFrom=0,fpsFrames=0,frameInterval=0,nextFrameTime=0;
   let visibilityRevision=0;
   let desiredMusic = true, audioAttempt = 0, entrance;
@@ -221,8 +221,8 @@
   }
   function loadShadowMaps(mode){
     return Promise.all([
-      loadShadowTexture('river-shadow-mask.png?v=print-switch'),
-      mode>1?loadShadowTexture('river-shadow-depth.png?v=print-switch',true):null
+      loadShadowTexture('river-shadow-mask.png?v=chair-back'),
+      mode>1?loadShadowTexture('river-shadow-depth.png?v=chair-back',true):null
     ]);
   }
   function saveGraphics(settings){
@@ -499,7 +499,15 @@
     return map;
   }
 
-  function makeGarden(atlas,photoMaterials) {
+  async function makeGarden(atlas,photoMaterials) {
+    // Let the loading screen paint between the heavier geometry and texture jobs.
+    let deadline=performance.now()+10;
+    async function yieldBuild(){
+      if(performance.now()<deadline)return;
+      if(window.scheduler?.yield)await window.scheduler.yield();
+      else await new Promise(resolve=>setTimeout(resolve,0));
+      deadline=performance.now()+10;
+    }
     const T = THREE, rand = seedRandom();
     const renderer = new T.WebGLRenderer({antialias:true, alpha:false, powerPreference:'default'});
     renderer.outputEncoding = T.sRGBEncoding;
@@ -617,6 +625,7 @@
 
     const {center:riverCenter,bankX}=riverShore;
     const shoreRandom=seedRandom();
+    await yieldBuild();
     const shore=riverShore.create(T,waterLevel,shoreRandom);
     const wildlife=createRiverWildlife(T,scene,reflected,shore,waterLevel,seedRandom());
     const hdrType=renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float')
@@ -1026,6 +1035,7 @@
     const portraits=[],glazedFrames=[];
     // Keep the woven paper density independent of the light transmitted through it.
     const lanterns=[], fixtures=[];
+    await yieldBuild();
     const paperMap=painted(512,(ctx,n)=>{
       const random=seedRandom();
       ctx.fillStyle='#dedede';ctx.fillRect(0,0,n,n);
@@ -1386,7 +1396,8 @@
         const isDeckTrim=material===headerPlank || material===walkwayTrim;
         const receivesDockContact=isDeck || isDeckTrim || isStone;
         const exterior=isStone || isDeck || isDeckTrim || boatFinish || (grainFinish && !grainFinish.timber && material!==uprightCedar);
-        const profile=isGateCap?'slate-ledge':isStone?'stone':isPrint?'print':isMat?'mat':isFrame?'frame':isDeck?'deck':isDeckTrim?'deck-trim':'lanterns';
+        const isFabric=material.userData.fabric;
+        const profile=isFabric?'fabric':isGateCap?'slate-ledge':isStone?'stone':isPrint?'print':isMat?'mat':isFrame?'frame':isDeck?'deck':isDeckTrim?'deck-trim':'lanterns';
         material.customProgramCacheKey=()=>'river-'+profile+'-'+shadowVariant()+(movingActive?'-moving':'')
           +(grainFinish?'-joinery-'+material.id:exterior?'-exterior':'')+(boatFinish?'-boat-'+boatFinish:'');
         material.onBeforeCompile=shader=>{
@@ -1395,11 +1406,13 @@
           if(giUniforms)riverGI.receive(shader,giUniforms);
           if(movingActive)riverShadows.receiveMoving(shader,movingValues);
           shader.uniforms.riverFixtures={value:lightmap};
+          if(isFabric)shader.uniforms.windowCenter={value:furniture.windowCenter};
           shader.uniforms.riverFixtureColor=warm;
           shader.uniforms.riverFixtureTime=nightTime;
           shader.uniforms.riverRoomBounds={value:roomBounds};
           shader.uniforms.riverEaveHeights={value:galleryHeights};
           shader.fragmentShader=(isStone?riverShore.wetBandShader:'')+`uniform sampler2D riverFixtures;
+            ${isFabric?'uniform vec2 windowCenter;':''}
             uniform vec3 riverFixtureColor;
             uniform float riverFixtureTime;
             uniform vec4 riverRoomBounds[${rooms.length}];
@@ -1460,6 +1473,14 @@
                 RE_Direct(directLight,geometry,material,reflectedLight);
               }
             }`:''}
+            ${isFabric?`
+            // Grazing light catches the nap. Cool skylight falls on the window seat.
+            float nap=1.-clamp(dot(geometry.normal,geometry.viewDir),0.,1.);
+            vec2 toWindow=riverSurface.xz-windowCenter;
+            float skylight=exp(-3.*dot(toWindow,toWindow))*max(0.,inverseTransformDirection(geometry.normal,viewMatrix).y);
+            irradiance+=vec3(.22,.27,.32)*nap*nap+vec3(.14,.36,.75)*skylight;
+            reflectedLight.directDiffuse*=1.+.12*nap*nap;
+            `:''}
             ${exterior?`
             vec3 surfaceUp=inverseTransformDirection(geometryNormal,viewMatrix);
             float exposed=clamp(.5+.5*surfaceUp.y,0.,1.);
@@ -1744,7 +1765,9 @@
         };
       }
     }
-    const {updateDetail:detailShore,setGrassDensity}=riverShore.landscape(T,{
+    await yieldBuild();
+    const {updateDetail:detailShore,setGrassDensity}=await riverShore.landscape(T,{
+      yieldBuild,
       scene,reflected,submerged,color,painted,addRiverMist,horizonFog,horizonUniforms,shore,waterLevel,random:shoreRandom,
       slate:stonePores,
       paintedStone:photoMaterials.paintedStone,forestFloor:photoMaterials.forestFloor,moonDirection,
@@ -1847,6 +1870,21 @@
       cloudPositions.push(x,2+(i*15.3)%37,z);
       cloudData.push(.91+releaseRandom()*.23,releaseRandom()*fullTurn,releaseRandom());
     }
+    // At equal rise the shader moves all lights along parallel paths. Allow
+    // for the 12 m difference in forest clearance and the small sideways sway.
+    // Neighbours ride the same breeze in z, so their separation is stable.
+    const skyPaths=[];
+    for(let i=0;i<cloudPositions.length;i+=3){
+      skyPaths.push({i,x:cloudPositions[i]+.31*(cloudPositions[i+1]-1.3),size:cloudData[i]});
+    }
+    skyPaths.sort((a,b)=>cloudPositions[a.i+2]-cloudPositions[b.i+2]);
+    for(const [index,{i,x,size}] of skyPaths.entries()){
+      for(let j=0;j<index;j++){
+        const other=skyPaths[j],widths=size+other.size;
+        if(Math.abs(x-other.x)>4.3+.5*widths)continue;
+        cloudPositions[i+2]=Math.max(cloudPositions[i+2],cloudPositions[other.i+2]+.40*widths+.09);
+      }
+    }
     addRemembranceLights(cloudPositions,cloudData,ex,ez);
     const cloudGeo=new T.BufferGeometry();
     cloudGeo.setAttribute('position',new T.Float32BufferAttribute(cloudPositions,3));
@@ -1867,10 +1905,12 @@
         vec3 p=position;
         float rise=mod(position.y-1.3+time*(.19+.09*lanternData.z),40.);
         p.x-=(1.3+rise-position.y)*.31;
-        p.z+=.85*sin(time*.12+lanternData.y);
+        p.z+=.85*sin(time*.12+position.z*.10);
         p.x+=.18*sin(time*.27+lanternData.y);
         float forest=${cloudHasShoreProfile?'1.-smoothstep(1.3,5.6,shoreDistance(p.xz))':'1.'};
-        p.y=6.2+12.*forest+rise+.25*sin(time*.31+lanternData.y);
+        // Clear the larger, fully modelled lanterns around the entrance.
+        float entrance=1.-smoothstep(33.,48.,abs(p.z));
+        p.y=6.2+max(12.*forest,8.5*entrance)+rise+.25*sin(time*.31+lanternData.y);
         float flame=.93+.07*sin(time*1.35+lanternData.y*9.);
         float nearLight=smoothstep(.8,.91,lanternData.x);
         float intensity=mix(.42+.55*fract(lanternData.y*13.71),.96,nearLight);
@@ -1982,6 +2022,7 @@
     // so every board has the same length and neighboring ends are staggered.
     const plankJoints=Array.from({length:plankRows},(_,i)=>
       .13+.74*((i*7)%plankRows)/(plankRows-1));
+    await yieldBuild();
     const timberMap=painted(1024,(ctx,n)=>{
       const pitch=n/plankRows;
       const scannedRows=[70,195,310,432,535,650,766,868,976];
@@ -2021,6 +2062,7 @@
         }
       }
     });
+    await yieldBuild();
     const plankHeight=painted(512,(ctx,n)=>{
       const grainRandom=seedRandom();
       const pitch=n/plankRows;
@@ -2623,28 +2665,15 @@
       }
     }
     // The things she slept on, tucked under the photographs they came from.
-    const weave=painted(256,(ctx,n)=>{
-      const fibers=seedRandom();
-      ctx.fillStyle='#ece9e5';ctx.fillRect(0,0,n,n);
-      for(let i=0;i<n;i+=2){
-        ctx.fillStyle='rgba(99,82,61,'+(.06+fibers()*.16)+')';
-        ctx.fillRect(i,0,1,n);ctx.fillRect(0,i,n,1);
-      }
-    });
-    const fabric=tint=>new T.MeshStandardMaterial({color:color(tint),map:weave,bumpMap:weave,bumpScale:.002,roughness:.98});
-    const cotton=fabric('#fff2da'),sage=fabric('#9caa73'),terry=fabric('#5f5554'),fleece=fabric('#dfc6a6');
-    const pillow=new T.SphereGeometry(.5,48,32);
-    const filling=pillow.attributes.position;
-    const puff=v=>Math.sign(v)*Math.pow(2*Math.abs(v),.49)*.5;
-    for(let i=0;i<filling.count;i++){
-      const x=puff(filling.getX(i)),y=puff(filling.getY(i)),z=puff(filling.getZ(i));
-      const fold=1-.05*Math.cos(29*x+6*z)*Math.sin(z*17)*Math.abs(2*z)**4;
-      const seam=1-.025*Math.exp(-150*y*y);
-      filling.setXYZ(i,x*seam,y*fold*(1-.22*Math.exp(-16*(x*x+z*z))),z*seam);
-    }
-    pillow.computeVertexNormals();
-    const bolster=new T.TorusGeometry(.357,.143,16,56).rotateX(Math.PI/2);
+    await yieldBuild();
+    const furniture=createRiverFurniture(T,{scene,reflected,color,seedRandom,batch,poolGeo,contact,bounceBox});
     function keepsake(id,side,px,z){
+      if(id===16){
+        const cx=px-side*.77;
+        blockWalking(cx,z,1.18,1.26);
+        furniture.chair(cx,z,-side*Math.PI/2+.22);
+        return;
+      }
       const x=px-side*.52;
       blockWalking(x,z,.67,1.16);
       batch(poolGeo,contact,x,.006,z,1.14,1,1.66);
@@ -2655,24 +2684,10 @@
       batch(beam,lowerRail,x,.31,z,1.02,.089,.56,Math.PI/2);
       batch(beam,crossTimber,x,.386,z,1.16,.062,.67,Math.PI/2);
       batch(poolGeo,contact,x,.42,z,.67,1,1.15);
-      const angle=Math.PI/2+side*.04;
-      if(id===16){
-        batch(pillow,sage,x,.492,z,1.04,.18,.61,angle);
-        batch(pillow,cotton,x,.613,z+.02,.96,.19,.59,angle-.09);
-      }else if(id===8){
-        for(let i=0;i<3;i++){
-          batch(pillow,terry,x,.448+i*.052,z+.009*i,.76,.076,.51,angle+.014*i);
-        }
-        for(const offset of [.273,.295])batch(trim,fleece,x,.589,z+offset,.009,.004,.417,angle);
-      }else{
-        batch(pillow,terry,x,.477,z,.85,.145,.60,angle);
-        batch(bolster,fleece,x,.574,z,.92,.73,.68,angle);
-        batch(pillow,cotton,x,.526,z,.54,.084,.36,angle);
-      }
+      furniture.bedding(x,z,-side*Math.PI/2+side*.04,id===13);
     }
     const places=createRiverPlaces(T,{scene,reflected,batch,blockWalking,photoGeometry,atlasMap,
-      beam,trim,pillow,bolster,contact,poolGeo,cotton,sage,terry,fleece,frameOak,
-      darkTimber,crossTimber,walnut,pictureBrass,railFoot,linen,wallCapTop});
+      beam,trim,contact,poolGeo,furniture,frameOak,frameBorder,uprightCedar,darkTimber,crossTimber,walnut,linen,wallCapTop});
     for(const memory of pathMemories){
       const {picture,id}=memory;
       const year=places.yearLabel(memorialPhotoDescriptions[id-1].split(' · ')[1]);
@@ -2681,6 +2696,7 @@
       picture.add(year);
       memory.year=year;
     }
+    await yieldBuild();
     rooms.forEach((room,r)=>{
       const {x,z,width:w,depth:d}=room,h=galleryHeights[r];
       const wallReach=w/2-pavilionInset,entryReach=d/2-pavilionInset;
@@ -2768,7 +2784,8 @@
         const pz=z+d/2-(Math.floor(j/2)+.5)*d/count, px=x+side*(w/2-.39);
         const angle=-side*Math.PI/2,[,,aw,ah]=atlas.regions[id];
         const ph=room.furnished?(id===24?.65:1.17):Math.min(1.72,2.48*ah/aw);
-        const pw=ph*aw/ah,mid=room.furnished?(id===24?1.39:2.14):1.86;
+        // Leave the whole print visible over the gray chair's headrest.
+        const pw=ph*aw/ah,mid=room.furnished?(id===24?wallCapTop+.075+.21+ph/2:2.14):(id===16?2.02:1.86);
         const backingX=px+.14*side;
         if(id===16 || id===8 || id===13)keepsake(id,side,px,pz);
         batch(beam,darkTimber,backingX,mid,pz,pw+.42,ph+.42,.16,angle);
@@ -3034,6 +3051,7 @@
       batch(handrailGeometry,railFoot,to.x-direction[0]*lip,lower.height,to.z-direction[1]*lip,
         lower.width+.010,lower.thickness+.009,.032,angle);
     }
+    await yieldBuild();
     for(const b of bridges){
       const {start,finish,length,width,normal,startsAtBend,endsAtBend}=b;
       const entranceDock=start.x===arrivalDock[0] && start.z===arrivalDock[1];
@@ -3130,22 +3148,8 @@
     }
     deck(end[0],end[1],landingWidth,landingDepth,.34);
     addRiverTracks(T,painted,batch,poolGeo);
-    if(typeof emptyDeskChair!=='undefined' && emptyDeskChair){
-      const chair=emptyDeskChair;
-      chair.scale.setScalar(.45);
-      chair.rotation.y=-2.10;
-      chair.position.set(ex+1.82,-.019,ez-.69);
-      chair.traverse(obj=>{
-        if(!obj.isMesh)return;
-        reflected(obj);
-        // Keep the cream pillow and sage cushion in the same fabric as the photographs.
-        const tint=obj.material.color;
-        obj.material=tint.r>.68?cotton:tint.g>tint.r?sage:tint.r>.08?terry:railFoot;
-      });
-      scene.add(chair);
-      blockWalking(chair.position.x,chair.position.z,1.10,1.06);
-      batch(poolGeo,contact,chair.position.x,.006,chair.position.z,1.55,1,1.55);
-    }
+    furniture.chair(ex+1.82,ez-.69,-2.10);
+    blockWalking(ex+1.82,ez-.69,1.10,1.06);
     // Leave the center of the landing clear for the approach and the reflection.
     const benchX=ex-1.38,benchZ=ez-.82;
     const windowPrint=places.byBench(benchX,benchZ);
@@ -3162,13 +3166,13 @@
         batch(beam,railFoot,x,.038,benchZ+dz,.102,.076,.102);
         batch(poolGeo,contact,x,.008,benchZ+dz,.32,1,.32);
       }
-      batch(beam,lowerRail,x,.362,benchZ,.092,.09,.56);
+      batch(beam,crossTimber,x,.362,benchZ,.092,.09,.56);
       batch(beam,railCap,x,.967,benchZ+.205,.112,.028,.111);
     }
-    batch(beam,crossTimber,benchX,.19,benchZ,1.47,.088,.067);
-    for(let i=0;i<4;i++)batch(beam,crossTimber,benchX,.433,benchZ-.239+i*.111,1.76,.054,.103);
+    batch(beam,walnut,benchX,.19,benchZ+.205,1.47,.088,.067);
+    for(let i=0;i<4;i++)batch(beam,walnut,benchX,.433,benchZ-.239+i*.111,1.76,.054,.103);
     for(const y of [.687,.854]){
-      batch(beam,crossTimber,benchX,y,benchZ+.134,1.76,.145,.055);
+      batch(beam,walnut,benchX,y,benchZ+.134,1.76,.145,.055);
       for(const side of [-1,1])carpenterPeg(benchX+side*.71,y,benchZ+.106,-1,.026);
     }
     for(const side of [-1,1]){
@@ -3426,6 +3430,7 @@
       }
       rope.instanceMatrix.needsUpdate=true;
     }
+    await yieldBuild();
     const submergedBounds=new T.Box3();
     for(const {geometry,material,matrices} of batches.values()){
       const objects=new T.InstancedMesh(geometry,material,matrices.length);
@@ -3438,12 +3443,28 @@
       matrices.forEach((m,i)=>objects.setMatrixAt(i,m));objects.frustumCulled=false;scene.add(reflected(objects));
     }
 
+    // Reserve the entire range of motion once. Different swing periods can
+    // bring two lanterns together long after their initial positions look clear.
+    const occupied=shore.lanterns.map(lamp=>lamp.bounds);
+    function flightBounds(x,y,z,size,dx,dy,dz){
+      const rim=.34*size+.08;
+      return new T.Box3(
+        new T.Vector3(x-dx-rim,y-dy-.04*size,z-dz-rim),
+        new T.Vector3(x+dx+rim,y+dy+.71*size,z+dz+rim)
+      );
+    }
+    for(const {x,y,z,size,mountHeight} of fixtures){
+      if(mountHeight)occupied.push(flightBounds(x,y,z,size,.08,.024,.04));
+    }
     function planLanternFlight(lamp,origin,drift,sway,drop){
       const {x,y,z}=origin;
       // Clear the whole swept envelope, including the paper rim when it tilts.
       const radius=.34*lamp.size+.08;
       const bottom=y-drop-.04*lamp.size;
-      const saveFlight=(x,y,drift,sway)=>{
+      const boundsAt=(x,y,d,s)=>flightBounds(x,y,z,lamp.size,
+        Math.abs(d.x)+Math.abs(s.x),drop,Math.abs(d.z)+Math.abs(s.z));
+      const saveFlight=(x,y,drift,sway,bounds)=>{
+        occupied.push(bounds);
         const center=new T.Vector3(x,y,z);
         lamp.x=x;lamp.y=y;lamp.z=z;
         lamp.flight={center,drift,sway};
@@ -3458,10 +3479,13 @@
         const [west,east]=waterLane(scaledDrift,scaledSway);
         const home=T.MathUtils.clamp(x,west,east);
         for(let distance=0;distance<=Math.max(home-west,east-home)+.65;distance+=.65){
-          for(const candidate of [home-distance,home+distance]){
+          const offset=drift.x<0?-distance:distance;
+          for(const candidate of [home+offset,home-offset]){
             if(candidate<west || candidate>east)continue;
+            const bounds=boundsAt(candidate,y,scaledDrift,scaledSway);
+            if(occupied.some(box=>box.intersectsBox(bounds)))continue;
             if(riverShore.clearLanternFlight(candidate,z,radius,scaledDrift,scaledSway,bottom,lanternRoofs)){
-              saveFlight(candidate,y,scaledDrift,scaledSway);
+              saveFlight(candidate,y,scaledDrift,scaledSway,bounds);
               return;
             }
           }
@@ -3469,7 +3493,21 @@
       }
       const [west,east]=waterLane(drift,sway);
       const aboveRoofs=Math.max(...lanternRoofs.map(roof=>roof.top))+.20+drop;
-      saveFlight(T.MathUtils.clamp(x,west,east),Math.max(y,aboveRoofs),drift,sway);
+      const home=T.MathUtils.clamp(x,west,east);
+      let height=Math.max(y,aboveRoofs);
+      const bounds=boundsAt(home,height,drift,sway);
+      for(let hit;(hit=occupied.find(box=>box.intersectsBox(bounds)));){
+        const lift=hit.max.y-bounds.min.y+.08;
+        bounds.translate(new T.Vector3(0,lift,0));
+        height+=lift;
+      }
+      saveFlight(home,height,drift,sway,bounds);
+    }
+
+    // Keep the fixed light sources in place before routing the drifting ones.
+    const fixtureDrift=new T.Vector3(.12,0,0),fixtureSway=new T.Vector3(0,0,.078);
+    for(const lamp of fixtures){
+      if(!lamp.mountHeight)planLanternFlight(lamp,lamp,fixtureDrift,fixtureSway,.17);
     }
 
     // Lower lanterns drift beside the walk, close enough to watch their
@@ -3500,12 +3538,10 @@
       const angle=fullTurn*(i+rand()*.7)/44,dist=14+rand()*15;
       lantern(Math.sin(angle)*dist,4+rand()*7,-Math.cos(angle)*dist,.55+rand()*1.12);
     }
-    const fixtureDrift=new T.Vector3(.12,0,0),fixtureSway=new T.Vector3(0,0,.078);
     const floatingDrift=new T.Vector3(2.55,0,0),floatingSway=new T.Vector3(0,0,3.6);
     for(const lamp of lanterns){
       if(lamp.mountHeight || lamp.flight)continue;
-      if(lamp.fixture)planLanternFlight(lamp,lamp,fixtureDrift,fixtureSway,.17);
-      else planLanternFlight(lamp,lamp,floatingDrift,floatingSway,.83);
+      planLanternFlight(lamp,lamp,floatingDrift,floatingSway,.83);
     }
     for(const {glass,side} of glazedFrames){
       const at=glass.position;
@@ -3523,7 +3559,7 @@
         pictureGlass.uniformsNeedUpdate=true;
       };
     }
-    const architectureMaterials=[cotton,sage,terry,fleece,stone,edge,bronze,plinth,linen,frameOak,photoMat,pictureMetal,pictureBrass,frameScrew,timber,blueTiles,walnut,
+    const architectureMaterials=[...furniture.materials,stone,edge,bronze,plinth,linen,frameOak,photoMat,pictureMetal,pictureBrass,frameScrew,timber,blueTiles,walnut,
       cedar,uprightCedar,crossTimber,rafterTimber,slatWood,gateWood,gateLedge,timberSocket,ironPeg,postBand,lanternIron,walkwayTrim,headerPlank,
       railWood,lowerRail,railFoot,railCap,plaster,darkTimber,mortar,boatPaint,boatInside,boatWood,boatPaddle,ropeMaterial];
     if(supportsShadows)shadowValues=riverShadows.uniforms(T,rooms,shadowLamps,moonDirection.value);
@@ -3531,7 +3567,7 @@
     function architectureBoxes(){
       const boxes=bounceBoxes.slice();
       for(const {geometry,material,matrices} of batches.values()){
-        if(!architectureMaterials.includes(material) || geometry.type==='TorusGeometry' || geometry===pillow || material===gateWood || material===lanternIron
+        if(!architectureMaterials.includes(material) || geometry.type==='TorusGeometry' || material===gateWood || material===lanternIron
           || geometry===pegGeometry || (material===railFoot && geometry===handrailGeometry))continue;
         for(const matrix of matrices)boxes.push({material,matrix});
       }
@@ -3717,7 +3753,13 @@
     for(const mesh of [shades,hoops,halos]){
       mesh.frustumCulled=false;formation.add(reflected(mesh));
     }
-    const starts=lights.map(()=>({x:rand()*9-4.5,y:rand()*1.2,z:rand()*3-1.5}));
+    // Launch in portrait order. The upper lights lift first, so they don't
+    // have to pass through the lower ones on their way to the silhouette.
+    const starts=lights.map(p=>{
+      const u=p.x/riverPortrait.width-.5,v=1-p.y/riverPortrait.height;
+      return {x:u*11,y:v*1.2,z:1.5-3*v,delay:1.8*(1-v)+.18*Math.sin(u*11),
+        wind:u*6+v*3};
+    });
     let coloredHalos=false;
     function showFinale(t,dt=0){
       if(releaseAge!==null && releaseAge<releaseDuration+tributeEnd){
@@ -3751,13 +3793,13 @@
       apparition.material.uniforms.reveal.value=.81*T.MathUtils.smoothstep(t,6.5,12)*distanceFade;
       for(let i=0;i<lights.length;i++){
         const p=lights[i],from=starts[i],clock=reduced.matches?0:t;
-        const settle=reduced.matches?1:T.MathUtils.smoothstep(t,5.5+p.phase*.19,11+p.phase*.32);
-        const x=(p.x/riverPortrait.width-.5)*skyWidth+.07*Math.sin(clock*.33+p.phase);
-        const y=(.5-p.y/riverPortrait.height)*skyHeight+.085*Math.cos(clock*.28+p.phase);
+        const settle=reduced.matches?1:T.MathUtils.smoothstep(t,5.5+from.delay,11+from.delay);
+        const x=(p.x/riverPortrait.width-.5)*skyWidth+.07*Math.sin(clock*.33+from.wind);
+        const y=(.5-p.y/riverPortrait.height)*skyHeight+.085*Math.cos(clock*.28+from.wind);
         matrix.position.set(T.MathUtils.lerp(from.x,x,settle),
           T.MathUtils.lerp((waterLevel-formation.position.y)/scale+from.y,y,settle),T.MathUtils.lerp(from.z,p.depth,settle));
         matrix.rotation.set(0,p.phase,.09*Math.sin(clock*.24+p.phase));
-        matrix.scale.setScalar(p.size*lanternFade*distanceFade);
+        matrix.scale.setScalar(p.size*lanternFade*distanceFade*(.22+.78*settle));
         matrix.updateMatrix();shades.setMatrixAt(i,matrix.matrix);hoops.setMatrixAt(i,matrix.matrix);
         const glow=rippling?portraitRipple(i,rippleTime):0;
         matrix.position.y+=matrix.scale.x*.3;matrix.rotation.set(0,0,0);matrix.scale.multiplyScalar(1.52+2.7*glow);
@@ -4066,10 +4108,12 @@
         renderer.clippingPlanes=clips;
       }
     }
-    function drawWithBloom(capture=false){
+    function drawFilm(){
       lightHeight.value=film.height;
       renderer.setRenderTarget(film);
       renderer.render(scene,camera);
+    }
+    function finishBloom(capture=false){
       ao.render(camera,drawPass);
       drawPass(prefilter,glowNear);
       soften.uniforms.image.value=glowNear.texture;
@@ -4187,7 +4231,8 @@
       prepareFrame(capture);
       drawReflection();
       drawSubmergedDepth();
-      drawWithBloom(capture);
+      drawFilm();
+      finishBloom(capture);
     }
     const preparedShaders=new Set();
     const shaderScene=new T.Scene();
@@ -5067,14 +5112,27 @@
       await prepareVisibleShaders(signal);
       setLoadingStage('Updating the scene…','Preparing the shoreline, lighting and shadows.');
       prepareFrame();
+      // Drain expensive first-use GPU work asynchronously before queuing
+      // the next pass, leaving room for the loading animation to composite.
+      if(renderer.capabilities.isWebGL2)await waitForGraphicsFrame(signal);
       await paintLoadingStage('Preparing water reflections…','Drawing the reflected scene over the river.',signal);
       drawReflection();
+      if(renderer.capabilities.isWebGL2)await waitForGraphicsFrame(signal);
       if(submergedBuffer && camera.position.y>waterLevel){
         await paintLoadingStage('Preparing shallow water…','Rendering the riverbed depth around the banks and pilings.',signal);
         drawSubmergedDepth();
+        if(renderer.capabilities.isWebGL2)await waitForGraphicsFrame(signal);
       }
       await paintLoadingStage('Drawing the first view…','Uploading scene assets and rendering your starting view.',signal);
-      drawWithBloom();
+      drawFilm();
+      if(renderer.capabilities.isWebGL2){
+        // First-use bloom shaders can block on the entire scene draw. Wait
+        // without blocking the page before sampling the multisampled target.
+        const {width,height}=film;
+        await waitForGraphicsFrame(signal);
+        if(width!==film.width || height!==film.height)drawFilm();
+      }
+      finishBloom();
       await waitForGraphicsFrame(signal);
       if(skyOnly.value)display.notify('Using simpler water reflections.');
     }};
@@ -5243,7 +5301,11 @@
         if(supportsShadows && shadowMode>0)loadShadowMaps(shadowMode).catch(()=>{});
         const [{atlas,atlasMap},finalePhoto,wood,slate,deck,paintedStone,forestFloor,pavilionTimber,stockLandscape]=await assets;
         await paintLoadingStage('Building the 3D scene…','Assembling the boardwalk, pavilions, shoreline and lanterns on this device.',signal);
-        garden=makeGarden(atlas,{atlasMap,finalePhoto,wood,slate,deck,paintedStone,forestFloor,pavilionTimber,stockLandscape});
+        // Closing and reopening during a build must reuse the same renderer and controls.
+        gardenBuild??=makeGarden(atlas,{atlasMap,finalePhoto,wood,slate,deck,paintedStone,forestFloor,pavilionTimber,stockLandscape})
+          .catch(error=>{gardenBuild=null;throw error;});
+        garden=await gardenBuild;
+        signal.throwIfAborted();
       }
       garden.resize(false);
       await garden.initialiseGraphics(signal);

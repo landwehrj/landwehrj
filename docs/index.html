@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#171e1a" media="(prefers-color-scheme: dark)">
 <title>The Lead Programmer’s Chair</title>
 <link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
-<link rel="stylesheet" href="style.css?v=full-album">
-<script defer src="memorial.js?v=full-album"></script>
+<link rel="stylesheet" href="style.css?v=lantern-drift">
+<script defer src="memorial.js?v=lantern-drift"></script>
 </head>
 <body>
 <header><div class="navwrap"><a class="wordmark" href="#desk"><span class="paw" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></span> Her desk</a>
@@ -60,7 +60,8 @@
       <span class="garden-loading-distant"></span>
     </div>
     <div class="garden-loading-scene">
-      <svg class="garden-loading-art" viewBox="105 39 460 268" aria-hidden="true" focusable="false">
+      <div class="garden-loading-art" aria-hidden="true">
+      <svg viewBox="105 39 460 268" focusable="false">
         <defs>
           <linearGradient id="loading-tabby" x1="5%" y1="20%" x2="100%" y2="68%">
             <stop stop-color="#2a2626"/><stop offset=".57" stop-color="#484039"/><stop offset="1" stop-color="#786653"/>
@@ -136,15 +137,16 @@
         <path d="M225 236C229 237 232 233 237 232 241 232 243 234 244 237 243 245 244 250 247 254 252 257 259 259 259 265 259 271 251 274 239 274 228 274 218 271 218 266 218 262 222 258 225 256 228 253 228 249 227 245 226 242 225 239 225 236Z" fill="url(#loading-foreleg-white)"/>
         <path d="M231 268Q230 266 231 263M238 269Q237 267 238 264" fill="none" stroke="#a69888" stroke-width="1" opacity=".35" stroke-linecap="round"/>
         <ellipse cx="276" cy="265" rx="21.5" ry="10.5" fill="url(#loading-cream)"/>
-        <g class="garden-loading-lantern">
+      </svg>
+      <svg class="garden-loading-lantern" viewBox="105 39 460 268" focusable="false">
           <circle class="garden-loading-halo" cx="442" cy="183" r="101" fill="url(#loading-halo)"/>
           <path d="M418 160C418 150 466 150 466 160L460.5 205C459.5 212 424.5 212 423.5 205Z" fill="url(#loading-paper)" filter="url(#loading-rim)"/>
           <path d="M432 153C429 172 430 192 433 209M452 153C455 172 454 192 451 209M442 152V210" fill="none" stroke="#b85f1b" stroke-width="1" opacity=".31"/>
           <ellipse cx="442" cy="208" rx="15.5" ry="4.2" fill="#fff7d4" stroke="#b86823" stroke-width="1.5"/>
           <path d="M428 208H456M442 204V212" stroke="#a85b1b" stroke-width="1" opacity=".65"/>
           <circle cx="442" cy="207.5" r="2.2" fill="#fff"/>
-        </g>
       </svg>
+      </div>
       <p id="garden-loading-status" role="status">Loading the memorial…</p>
       <div class="garden-loading-progress" role="progressbar" aria-label="Loading the memorial"><span></span></div>
       <p id="garden-loading-detail"></p>

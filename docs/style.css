@@ -120,11 +120,13 @@ figcaption{font:18px/1.45 var(--serif);margin:12px 0;min-height:1.5em}
 }
 .garden-loading-sparkle{position:absolute;left:34%;top:17%;width:9px;height:9px;background:#e2edffc4;clip-path:polygon(50% 0,59% 41%,100% 50%,59% 59%,50% 100%,41% 59%,0 50%,41% 41%);animation:garden-star-twinkle 4.6s ease-in-out infinite alternate}
 .garden-loading-sparkle + .garden-loading-sparkle{left:88%;top:32%;width:7px;height:7px;animation-delay:-2s}
-.garden-loading-distant{position:absolute;left:17%;top:29%;width:21px;height:30px;border-radius:32% 32% 42% 42%;background:radial-gradient(ellipse at 50% 72%,#fff4c4,#e9a650 69%,#b9652e);box-shadow:0 0 26px #f8aa5558;filter:blur(4px);opacity:.57;animation:garden-distant-lantern 26s linear -9s infinite}
+.garden-loading-distant{position:absolute;left:17%;top:29%;width:21px;height:30px;border-radius:32% 32% 42% 42%;background:radial-gradient(ellipse at 50% 72%,#fff4c4,#e9a650 69%,#b9652e);box-shadow:0 0 26px #f8aa5558;filter:blur(4px);opacity:.57;will-change:transform,opacity;animation:garden-distant-lantern 26s linear -9s infinite}
 .garden-loading-distant + .garden-loading-distant{left:67%;top:21%;width:14px;height:21px;filter:blur(4px);animation-delay:-19s;animation-duration:34s}
 .garden-loading-distant:last-child{left:78%;top:31%;width:26px;height:36px;filter:blur(3px);animation-delay:-8s;animation-duration:22s}
 .garden-loading-scene{position:relative;display:flex;width:min(91%,550px);flex-direction:column;align-items:center}
-.garden-loading-art{display:block;width:100%;height:auto;max-height:min(40dvh,280px);overflow:visible}
+/* Separate SVG roots let the compositor move the lantern while the scene builds. */
+.garden-loading-art{display:grid;width:100%;grid-template-columns:minmax(0,1fr)}
+.garden-loading-art svg{grid-area:1/1;display:block;width:100%;height:auto;max-height:min(40dvh,280px);overflow:visible}
 #garden-loading-status{margin:0 0 8px;font:italic clamp(20px,3.6vw,27px)/1.2 var(--serif);letter-spacing:.035em;text-shadow:0 2px 12px #050a14;text-align:center}
 #garden-loading-detail,#garden-loading-time{max-width:36ch;margin:4px 0 0;text-align:center;color:#d3dce8;font:13px/1.4 system-ui,sans-serif;text-wrap:balance}
 #garden-loading-time{margin-top:8px;color:#e7cda5;font-size:11px;font-variant-numeric:tabular-nums}
@@ -132,11 +134,11 @@ figcaption{font:18px/1.45 var(--serif);margin:12px 0;min-height:1.5em}
 .garden-loading-assets div{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:2px 0}
 .garden-loading-assets [hidden]{display:none}
 .garden-loading-assets dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;color:#f3d9a9}
-@media(max-height:480px){.garden-loading-art{max-height:30dvh}}
-.garden-loading-cat,.garden-loading-tail,.garden-loading-pool,.garden-loading-halo,.garden-loading-lantern{transform-box:fill-box}
+@media(max-height:480px){.garden-loading-art svg{max-height:30dvh}}
+.garden-loading-cat,.garden-loading-tail,.garden-loading-pool,.garden-loading-halo{transform-box:fill-box}
 .garden-loading-cat{transform-origin:50% 100%;animation:garden-cat-breath 4.4s ease-in-out infinite}
 .garden-loading-tail{transform-origin:12% 88%;animation:garden-cat-tail 5.4s ease-in-out infinite}
-.garden-loading-lantern{transform-origin:center;animation:garden-lantern-drift 3.8s ease-in-out infinite}
+.garden-loading-lantern{will-change:transform;transform-origin:73% 54%;animation:garden-lantern-drift 3.8s ease-in-out infinite}
 .garden-loading-pool,.garden-loading-halo{transform-origin:center;animation:garden-lantern-pulse 3.8s ease-in-out infinite}
 .garden-loading-rim{animation:garden-rim-shimmer 3.8s ease-in-out infinite}
 .garden-loading-progress{position:relative;display:flex;align-items:center;width:min(84vw,310px);height:12px}
@@ -147,10 +149,10 @@ figcaption{font:18px/1.45 var(--serif);margin:12px 0;min-height:1.5em}
 #memorial[aria-busy="true"] :is(.garden-top h2,.garden-top-controls){display:none}
 #memorial[aria-busy="true"] .garden-bottom{visibility:hidden}
 @keyframes garden-star-twinkle{from{opacity:.34}to{opacity:.9}}
-@keyframes garden-distant-lantern{0%{transform:translate(-4px,12dvh);opacity:0}15%,82%{opacity:.62}100%{transform:translate(8px,-22dvh);opacity:0}}
+@keyframes garden-distant-lantern{0%{transform:translate3d(-4px,12dvh,0);opacity:0}15%,82%{opacity:.62}100%{transform:translate3d(8px,-22dvh,0);opacity:0}}
 @keyframes garden-cat-breath{50%{transform:scale(.994,1.022)}}
 @keyframes garden-cat-tail{0%,100%{transform:rotate(-2.8deg)}50%{transform:rotate(3.2deg)}}
-@keyframes garden-lantern-drift{0%,100%{transform:rotate(-.6deg)}50%{transform:translateY(-8px) rotate(.8deg)}}
+@keyframes garden-lantern-drift{0%,100%{transform:translate3d(0,0,0) rotate(-.6deg)}50%{transform:translate3d(0,-8px,0) rotate(.8deg)}}
 @keyframes garden-lantern-pulse{50%{opacity:.66;transform:scale(1.06)}}
 @keyframes garden-rim-shimmer{50%{opacity:.72}}
 @keyframes garden-loading-sweep{from{transform:translate3d(0,0,0)}to{transform:translate3d(200%,0,0)}}

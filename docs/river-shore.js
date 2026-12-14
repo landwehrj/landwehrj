@@ -755,7 +755,7 @@ const riverShore = (() => {
     }
   }
 
-  function landscape(T,{scene,reflected,submerged,color,painted,addRiverMist,horizonFog,horizonUniforms,shore,waterLevel,random,slate,paintedStone,forestFloor,moonDirection,nightTime,stock,compact}){
+  async function landscape(T,{yieldBuild,scene,reflected,submerged,color,painted,addRiverMist,horizonFog,horizonUniforms,shore,waterLevel,random,slate,paintedStone,forestFloor,moonDirection,nightTime,stock,compact}){
     const litHeight=waterLevel.toFixed(2);
     const lightMapOffset=(halfWidth*2).toFixed(1);
     const lightMapLength=(lastZ-firstZ).toFixed(1);
@@ -1203,6 +1203,7 @@ const riverShore = (() => {
       }
       return {name:preset.name,near,far,range};
     }
+    await yieldBuild();
     const pines=stock?.presets.pines.map(preset=>stockPlant(preset,compact?20:34)).filter(Boolean) ?? [];
     distantForest(T,{scene,reflected,color,painted,horizonFog,horizonUniforms,shore,compact,
       hasPines:pines.length>0,canopyShadow,moonDirection,nightTime,waterLevel});
@@ -1248,6 +1249,7 @@ const riverShore = (() => {
     const grassTileSize=7,baseGrassDensity=1000,extraGrassLayers=9;
     const grassTiles=new Map(),activeGrassTiles=new Set(),rockClearance=new Map();
     let extraGrassDensity=0;
+    await yieldBuild();
     const grassMap=grassTexture(painted,coverRandom);
     grassMap.anisotropy=2;
     const grassFinish={map:grassMap,alphaTest:.34,emissive:color('#324629'),emissiveIntensity:.065};
@@ -1490,6 +1492,7 @@ const riverShore = (() => {
           if(offset<10 && pos>-218 && pos<36)trees.push({x,z:pos,height,spin,tilt,base});
         }
       }
+      await yieldBuild();
       const patches=[];
       for(let z=firstZ+2;z<lastZ-2;z+=2.5+random()*4.2){
         patches.push(z);
@@ -1626,6 +1629,7 @@ const riverShore = (() => {
         return placeCover(side,geometry,material,x,y,pos,width,height,width,spin);
       }
       for(const z of patches){
+        await yieldBuild();
         const close=z>-214 && z<36;
         if(close)for(let i=0;i<9;i++){
           const pos=z+(floorRandom()-.5)*5.2,offset=1.9+floorRandom()*9.2;
@@ -1665,6 +1669,7 @@ const riverShore = (() => {
         }
       }
       for(const z of patches){
+        await yieldBuild();
         const close=z>-218 && z<36;
         const centerOffset=1.05+meadowRandom()*5.7;
         const count=(close?18:9)+Math.floor(meadowRandom()*17);
@@ -1701,6 +1706,7 @@ const riverShore = (() => {
         }
       }
       for(const z of patches){
+        await yieldBuild();
         const count=z>-218 && z<36?690:315;
         let planted=0;
         for(let i=0;i<count*3.6 && planted<count;i++){
@@ -1743,6 +1749,7 @@ const riverShore = (() => {
         if(lamp.z<-218 || lamp.z>36 || (lamp.x-center(lamp.z))*side<=0)continue;
         scatterFloor(lamp.x+side*.20,lamp.z+(detailRandom()-.5)*1.4);
       }
+      await yieldBuild();
       for(const {x,z,height,spin,tilt,base} of trees){
         const batch=litterAt(z,wood);
         const trunk=h=>new T.Vector3(x-h*Math.cos(spin)*Math.tan(tilt),base+h,z+h*Math.sin(spin)*Math.tan(tilt));
@@ -1887,6 +1894,7 @@ const riverShore = (() => {
     }
     // Each stretch shares the buffers but has its own culling bounds, padded for wind.
     for(const {parts,matrices,bounds,plant} of shoreChunks.values()){
+      await yieldBuild();
       const sphere=bounds.getBoundingSphere(new T.Sphere());
       sphere.radius+=.65;
       const instances=([source,material],coarse)=>{
